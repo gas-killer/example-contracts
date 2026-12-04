@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {SortedOracleTestKit} from "./SortedOracle.t.sol";
 import {SortedOracle} from "../../src/examples/sorted-oracle/SortedOracle.sol";
 import {SortedOracleExposed} from "../exposed/SortedOracleExposed.sol";
+import {DiffApplier} from "../exposed/DiffApplier.sol";
 
 /// @notice Honest gas benchmarks for SortedOracle. The headline: the naive on-chain `commit` grows
 ///         with the observation count *and* with how badly ordered the observations happen to be —
@@ -78,6 +79,15 @@ contract SortedOracleBench is SortedOracleTestKit {
         used = g0 - gasleft();
     }
 
+    /// @dev The calldata cost a transaction pays to call `applyDiff(diff)`: 4 gas per zero byte and
+    ///      16 per non-zero byte (EIP-2028).
+    function _calldataGas(bytes memory diff) internal pure returns (uint256 gas) {
+        bytes memory data = abi.encodeCall(DiffApplier.applyDiff, (diff));
+        for (uint256 i = 0; i < data.length; i++) {
+            gas += data[i] == 0 ? 4 : 16;
+        }
+    }
+
     function _gasOfApply(bytes memory diff) internal returns (uint256 used) {
         SortedOracleExposed t = _nextTarget();
         uint256 g0 = gasleft();
@@ -132,12 +142,21 @@ contract SortedOracleBench is SortedOracleTestKit {
         emit log_named_uint("compute penalty factor      ", naiveAscending / naiveRandom);
 
         assertGt(naiveAscending, naiveRandom * 10, "ordered input must cost far more to compute");
-        // Each external call in a transaction allocates fresh memory to encode its calldata, so two
-        // apply measurements taken in sequence differ by a couple of hundred gas in whichever
-        // direction the allocator happens to fall. The exact claim — identical payloads costing an
-        // identical number of gas — is pinned in `test_applyCostIsIdenticalAcrossN`, where both
-        // payloads are built up front and the two measurements agree to the unit.
-        assertApproxEqAbs(applyAscending, applyRandom, 500, "settlement must not depend on the sort's difficulty");
+        // The two payloads are the same length but not the same bytes, and under `isolate` each
+        // measured call pays its calldata as a transaction would: 4 gas per zero byte, 16 per
+        // non-zero. The ascending set's small values carry ~150 more zero bytes than the random
+        // set's hashes, about 1.8k gas cheaper. That is pricing of the result, not of the sort, so
+        // it is taken out before comparing. What remains differs by a couple of hundred gas: each
+        // external call allocates fresh memory to encode its calldata, in whichever direction the
+        // allocator happens to fall. The exact claim — identical payloads costing an identical
+        // number of gas — is pinned in `test_applyCostIsIdenticalAcrossN`, where both payloads are
+        // built up front and the two measurements agree to the unit.
+        assertApproxEqAbs(
+            applyAscending - _calldataGas(diffAscending),
+            applyRandom - _calldataGas(diffRandom),
+            500,
+            "settlement must not depend on the sort's difficulty"
+        );
         assertGt(naiveAscending, MAINNET_BLOCK_GAS, "ascending input at N=400 must exceed a 30M block");
     }
 

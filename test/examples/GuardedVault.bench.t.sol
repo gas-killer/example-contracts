@@ -100,9 +100,11 @@ contract GuardedVaultBench is VaultTestKit {
             GuardedVaultExposed applyVault = _newVault();
             _seedViaStore(applyVault, n, 1000);
             bytes memory diff = _buildSettleDiff(naiveVault, users);
-            uint256 g1 = gasleft();
+            // The call's own gas, not a gasleft() bracket around it: under `isolate` the bracket
+            // also picks up per-call accounting outside the call that grows with this harness's
+            // state (about 4.7k more per 1,000 depositors, while the call itself is identical).
             applyVault.applyDiff(diff);
-            uint256 applied = g1 - gasleft();
+            uint256 applied = vm.lastCallGas().gasTotalUsed;
             uint256 prod = applied + QUORUM_VERIFY_FIXED_GAS;
 
             emit log_named_uint("depositors               ", n);
@@ -112,14 +114,10 @@ contract GuardedVaultBench is VaultTestKit {
             emit log_named_uint("  savings factor (naive/prod)", naive / prod);
 
             if (i == 0) firstApply = applied;
-            // The diff is structurally the same at every N — two share slots + one log — so the apply
-            // cost is BOUNDED by a small constant rather than scaling with depositors. We assert the
-            // bound, not byte-equality: these readings drift a few thousand gas with the surrounding
-            // test's memory/warm-slot state (the standalone 8000-depositor case below measures LOWER
-            // than 3000 here, which is what proves the drift is measurement context, not real scaling).
-            assertLt(applied, 50_000, "apply-diff must stay bounded regardless of depositor count");
+            // The diff is the same at every N — two share slots + one log — so applying it must cost
+            // exactly the same whatever the depositor count.
+            assertEq(applied, firstApply, "apply-diff must not change with the depositor count");
             assertLt(applied, naive / 20, "apply-diff must stay far below the naive guarded settle");
-            firstApply; // silence unused-var warning while keeping the reading logged above
         }
     }
 
