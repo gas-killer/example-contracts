@@ -28,6 +28,11 @@ gas_limit = "18446744073709551615"   # u64 max
 block_gas_limit = "1000000000000"    # 1e12
 memory_limit = 268435456             # 256 MiB; brute-force loops allocate big arrays
 
+# Run every top-level test call as its own transaction (fresh access list, base cost charged).
+# Declared rather than inherited: Forge 1.8 flipped the default, and the gas benchmarks are
+# budgeted for this mode.
+isolate = true
+
 fs_permissions = [{ access = "read", path = "./" }]
 ffi = false
 

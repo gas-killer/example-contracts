@@ -6,35 +6,36 @@ realise costs more than a block, and abandon. Gas Killer makes them shippable.
 The mechanism in one line: **an operator quorum runs the expensive function off-chain, and submits only the
 resulting storage diff.** The chain pays to *apply a result*, never to *compute it*.
 
-**The settlement cost is anchored in a real transaction, not a model.** One of these contracts has
-actually settled on Sepolia through the live operator quorum:
+**The signature-verification cost is anchored in real transactions, not a model.** OnchainLife has
+settled on Sepolia through the live operator quorum, under the aggregate-Schnorr SDK these examples pin:
 
-> **[`0x865bf3ab…fb7c`](https://eth-sepolia.blockscout.com/tx/0x865bf3ab1d23566bce98261c1096822fb9a7ff8a52fbd07da9b5e804ec17fb7c)**
-> — a real `verifyAndUpdate` on our `GuardedVault`, **300,944 gas**, block 11130649. Tracing it
-> (`debug_traceTransaction`) splits that into **224,827 gas of BLS signature verification** and 76,117
-> for everything else (tx base, calldata, applying the diff, the transition counter).
+> **[`0xc33248d1…71d5`](https://eth-sepolia.blockscout.com/tx/0xc33248d13cb0581dd62ca2619605e055d01603d73704cd639b67d442519f71d5)**
+> — a real `verifyAndUpdate` on our `OnchainLife` (generation 1 → 2), **91,945 gas**, block 12259166.
+> Its call trace shows the registry's aggregate-Schnorr check using **13,968 gas**, exactly what it
+> used in the board's first settlement,
+> [`0xac6c5a3f…284e`](https://eth-sepolia.blockscout.com/tx/0xac6c5a3f39d60a9bc02b9ca8173aac50b532fbea642d83b14ca7d16f6d20284e)
+> (287,773 gas, block 12210839, which also paid every first-ever write).
 
-That **224,827** is the number that used to be a 250,000-gas guess. It is fixed — it does not care how
-much computation the operators did off-chain — which is the whole reason the economics work.
+That **13,968** is the whole price of the quorum's signature. It is fixed — it does not care how much
+computation the operators did off-chain — which is the whole reason the economics work. Under the
+earlier BLS SDK the same check cost 224,827
+([`0x865bf3ab…fb7c`](https://eth-sepolia.blockscout.com/tx/0x865bf3ab1d23566bce98261c1096822fb9a7ff8a52fbd07da9b5e804ec17fb7c),
+a GuardedVault settlement of 300,944 gas), 16× more.
 
-> **These settlement figures were measured under the BLS SDK.** The SDK these examples now pin
-> (`solidity-sdk@1231ce7`, v0.2.0) replaces BLS with a single aggregate Schnorr signature checked by a
-> `SchnorrStakeRegistry`, which the SDK measures at ~17k gas cold at full participation. The verification
-> term below is therefore an over-estimate for the current SDK, and every "Gas Killer settlement" figure
-> and factor built on it is a conservative bound. The naive and apply-diff columns do not depend on the
-> signature scheme and are unchanged. No Schnorr settlement of these contracts has been traced yet, so the
-> BLS measurement stays the anchor until one is.
+That live board was seeded with a glider, so each settlement rewrites only a few words. The settlement
+figures below are for these benchmarks' own targets, and they are **measured**, not built up from
+estimates: each example's `test_settlementGas_productionShaped` runs the real SDK `verifyAndUpdate` as
+its own transaction against storage that has already settled once, with a registry whose check is free,
+and adds the traced 13,968 back.
 
-Naive figures come from `forge test --match-path 'test/**/*.bench.t.sol' -vv` (the `algo/` suites sit in a
-nested directory, so a single-level glob misses them); OnchainLife's diff-apply figure from
-`forge test --match-contract ColdApplyMeasure -vv` (production-shaped storage). Apply-diff figures are
-measured at SDK `1231ce7` with forge 1.5.1, as CI runs it. Since v0.2.0 they include the SDK's storage
-guard and call policy, which cost more the more slots a diff writes: about 1.8k gas fixed plus about 280
-per `STORE`, by the SDK's own measurement. Re-measuring the previous pin and this one under forge 1.5.1,
-that added 2,176 to GuardedVault's two-store apply, 3,433 to SortedOracle's six and 7,276 to
-OnchainLife's. The pre-v0.2.0 figures this report used to quote were taken with an earlier forge, so
-subtracting them from today's gives slightly larger differences. Other forge versions meter differently; take figures
-from the same version CI uses.
+All figures come from CI's log (`forge test -vvv`; run
+`forge test --match-path 'test/**/*.bench.t.sol' -vv` for the benchmarks alone, the `algo/` suites sit
+in a nested directory, so a single-level glob misses them) at SDK `1231ce7`. `foundry.toml` declares
+`isolate`, so every call a test measures is its own transaction, read with `vm.lastCallGas()`: the
+21,000 base, calldata and execution, with storage priced cold as a real transaction prices it. Declared
+rather than inherited, the mode gives the same figures on every forge release. Apply-diff figures include
+the SDK's storage guard and call policy, which cost more the more slots a diff writes: about 1.8k gas
+fixed plus about 280 per `STORE`, by the SDK's own measurement.
 **Read [Methodology & caveats](#methodology--caveats) before quoting any of them.**
 
 ---
@@ -49,7 +50,7 @@ the board back and emits `GenerationStepped`.
 
 ### Why you'd never ship it
 
-**One** generation costs **16.9M gas**. **Two** costs **33.6M** — past a 30M mainnet block. The contract is
+**One** generation costs **16.9M gas**. **Two** costs **33.7M** — past a 30M mainnet block. The contract is
 literally unshippable beyond a single step. This is the autonomous-worlds problem in miniature: on-chain
 simulation is the thing everyone wants and nobody can afford.
 
@@ -60,17 +61,19 @@ generation counter plus one log. Compute explodes; the diff doesn't move. That g
 
 ### The numbers
 
-OnchainLife has not itself settled on-chain, so its settlement cost is *built up* from the measured
-pieces: real BLS verification (224,827) + tx base (21,000) + calldata (~20k) + its measured diff-apply
-(136,410) + the transition counter ≈ **~407,000 gas**.
+A one-generation settlement of the benchmark's board — a dense random seed, so all 16 words and the
+generation counter are rewritten — measures **185,808 gas**: the quorum's signature check (13,968), the
+transaction base and calldata, the SDK's digest and transition counter, and the diff's own apply
+(154,476 as a transaction of its own). Both sides are measured in steady state: the board has already
+stepped once, so the generation word and the SDK's transition counter are overwrites, as on a live board.
 
 | Generations | Naive on-chain | Gas Killer settlement | Saving | Factor |
 |---:|---:|---:|---:|---:|
-| 1  | 16,862,218  | ~407,000 | 16.5M  | **41×** |
-| 2  | 33,632,923  | ~407,000 | 33.2M  | **83×** |
-| 4  | 67,159,671  | ~407,000 | 66.8M  | **165×** |
-| 8  | 134,102,442 | ~407,000 | 133.7M | **329×** |
-| 16 | 267,694,767 | ~407,000 | 267.3M | **658×** |
+| 1  | 16,891,248  | ~186,000 | 16.7M  | **91×** |
+| 2  | 33,657,967  | ~186,000 | 33.5M  | **181×** |
+| 4  | 67,167,715  | ~186,000 | 67.0M  | **362×** |
+| 8  | 134,077,440 | ~186,000 | 133.9M | **722×** |
+| 16 | 267,625,115 | ~186,000 | 267.4M | **1,440×** |
 
 The settlement column is the point: it **does not move at all** as compute grows 16×. The board is 16
 words whether the operator ran one generation or sixteen, so settling 16 generations costs the same as
@@ -82,7 +85,7 @@ it *doubles every time you double the work*, without limit.
 ### The part that isn't about money
 
 At 2 generations the naive path stops being expensive and starts being **impossible** — it cannot fit in a
-block at any price. Gas Killer settles 16 generations for ~407k gas, comfortably inside one. The win isn't
+block at any price. Gas Killer settles 16 generations for ~186k gas, comfortably inside one. The win isn't
 "cheaper", it's "possible at all".
 
 ---
@@ -97,14 +100,18 @@ shares. `settle(users, deltas)` rebalances — and re-validates the invariant ac
 
 ### Why you'd never ship it
 
-The guard is the cost. Re-checking the invariant runs **4,659 gas per depositor**:
+The guard is the cost. Re-checking the invariant runs **4,649 gas per depositor**:
 
 | Depositors | `checkInvariant` gas |
 |---:|---:|
-| 1,000 | 4,658,626 |
-| 2,000 | 9,307,620 |
-| 3,000 | 13,956,620 |
-| 8,000 | **37,201,620** ← exceeds a 30M block |
+| 1,000 | 4,655,794 |
+| 2,000 | 9,304,794 |
+| 3,000 | 13,953,794 |
+| 8,000 | **37,198,794** ← exceeds a 30M block |
+
+`checkInvariant` is a view function, and `isolate` doesn't run view calls as transactions of their own,
+so this column is the check alone, without the 21,000 base. The settle figures below, which run it, are
+whole transactions.
 
 So a real vault faces the usual miserable trade: check the invariant and blow the block, or skip it and
 hope. Most protocols skip it, then write an incident report.
@@ -126,31 +133,30 @@ At 8,000 depositors — a settle moving 200 shares between two accounts:
 
 | | Gas |
 |---|---:|
-| Naive guarded settle | **37,241,269** (doesn't fit in a block) |
-| **Gas Killer settlement (real, measured on Sepolia)** | **300,944** |
-| of which: BLS signature verification | 224,827 |
-| **Saving** | **36,940,325 — 124×** |
+| Naive guarded settle | **37,258,663** (doesn't fit in a block) |
+| **Gas Killer settlement** | **73,637** |
+| of which: aggregate-Schnorr signature check | 13,968 |
+| **Saving** | **37,185,026 — 506×** |
 
-That settlement figure is not modelled — it is the gas a real `verifyAndUpdate` for this contract
-actually burned on Sepolia. A 2-account settle writes one more slot than the landed transaction did,
-and the v0.2.0 storage guard and call policy add 2,176 to applying it (measured: 15,624 to 17,800), so
-budget ~308,000; the
-tables below use that.
+The settlement is a steady-state 2-account settle, measured as described at the top. (Under the BLS SDK
+a real one cost 300,944 on Sepolia, 224,827 of it signature verification.)
 
 Because the diff is always "two share slots + one log", the apply cost is **independent of depositor
-count**, while the naive cost scales linearly:
+count** — 43,803 gas at 1,000, 2,000 and 3,000 depositors, identical to the unit — while the naive cost
+scales linearly:
 
-| Depositors | Naive guard | Gas Killer settlement | Factor |
+| Depositors | Naive guarded settle | Gas Killer settlement | Factor |
 |---:|---:|---:|---:|
-| 1,000 | 4,658,626 | ~308,000 | 15.1× |
-| 2,000 | 9,307,620 | ~308,000 | 30.2× |
-| 3,000 | 13,956,620 | ~308,000 | 45.3× |
-| 8,000 | 37,201,620 | ~308,000 | **120.8×** |
+| 1,000 | 4,715,663 | 73,637 | 64× |
+| 2,000 | 9,364,663 | 73,637 | 127× |
+| 3,000 | 14,013,663 | 73,637 | 190× |
+| 8,000 | 37,258,663 | 73,637 | **506×** |
 
-**Below ~66 depositors, do not use Gas Killer for this.** The ~300k settlement floor — nearly all of it
-signature verification — dominates, and a plain on-chain check is cheaper. The mechanism only starts to
-make sense above that crossover, and the advantage then grows linearly with N. We would rather you learn
-that here than after integrating.
+**Below 6 depositors, do not use Gas Killer for this.** The ~74k settlement floor dominates, and a
+plain on-chain check is cheaper: `test_crossover_smallN` measures a steady-state naive settle, as a
+whole transaction, at 63,510 for 3 depositors (the smallest vault the 50% cap admits for this settle),
+72,808 for 5 and 96,053 for 10, against the 73,637 settlement. The mechanism only starts to make sense
+above that crossover, and the advantage then grows linearly with N. We would rather you learn that here than after integrating.
 
 ### The baseline objection — stated before you raise it
 
@@ -160,7 +166,7 @@ solvency check is O(1). It follows that **only the accounts the settle touched c
 so this particular invariant is reducible to an `O(K)` check over the K touched accounts, costing on the
 order of tens of thousands of gas. That is **cheaper than routing it through Gas Killer.**
 
-So the 137× above is measured against a deliberately naive baseline, and we are not going to pretend
+So the 506× above is measured against a deliberately naive baseline, and we are not going to pretend
 otherwise. What GuardedVault actually demonstrates is the **pattern** — settle only what an operator has
 already proven, and keep the proof off-chain — not that this specific invariant needs it.
 
@@ -221,68 +227,74 @@ would have seen for random input, byte for byte.
 | N | random input | ascending input | payload ops | settlement |
 |---:|---:|---:|---:|---:|
 | 250 | 823,893 | — | 0 | 0 |
-| 500 | 1,834,442 | 52,739,483 | 0 | 0 |
-| 1,000 | 4,023,329 | 209,737,475 | 0 | 0 |
-| 2,000 | 8,880,539 | — | 0 | 0 |
-| 4,000 | 20,950,162 | — | 0 | 0 |
-| 8,000 | 44,940,960 | — | 0 | 0 |
+| 500 | 1,838,942 | 52,743,983 | 0 | 0 |
+| 1,000 | 4,027,829 | 209,741,975 | 0 | 0 |
+| 2,000 | 8,885,039 | — | 0 | 0 |
+| 4,000 | 20,954,662 | — | 0 | 0 |
+| 8,000 | 44,945,460 | — | 0 | 0 |
 
-Ascending input crosses a 30M block at **N=400** (33,850,939). Random input does not cross until somewhere
+Ascending input crosses a 30M block at **N=400** (33,855,439). Random input does not cross until somewhere
 between 4,000 and 8,000 — an order of magnitude larger N, from nothing but the order the data arrived in.
 
 **SortedOracle — the commit that settles it.** Observations are seeded in a prior transaction, so the
 naive column pays production-rate cold reads; the apply column is measured against a target that had
-already committed once, so its six words are overwrites rather than first-ever writes:
+already committed once, so its six words are overwrites rather than first-ever writes. A steady-state
+settlement of that commit, measured as described at the top, costs **102,161 gas**:
 
-| Observations | Naive commit | Apply diff | + 250k verify (est.) | Factor |
+| Observations | Naive commit | Apply diff | Settlement | Factor |
 |---:|---:|---:|---:|---:|
-| 250 | 1,504,514 | 44,939 | 294,939 | 5× |
-| 500 | 2,932,250 | 44,963 | 294,963 | 10× |
-| 1,000 | 6,426,074 | 44,988 | 294,988 | 22× |
-| 2,000 | 13,782,830 | 45,013 | 295,013 | 47× |
-| 4,000 | 29,284,997 | — | — | — |
-| 5,000 | 36,102,056 (**> 30M block**) | 44,937 | 294,937 | 122× |
+| 250 | 1,522,725 | 71,940 | ~102,000 | 15× |
+| 500 | 2,950,464 | 71,916 | ~102,000 | 29× |
+| 1,000 | 6,444,288 | 71,916 | ~102,000 | 63× |
+| 2,000 | 13,801,044 | 71,916 | ~102,000 | 135× |
+| 5,000 | 36,120,264 (**> 30M block**) | 71,928 | ~102,000 | 354× |
 
-The 4,000-observation row is a naive-only measurement, included because it brackets the block limit from
-below; no apply was metered at that size. It was measured at an earlier SDK revision, which moves
-the naive figures by under 100 gas.
+A commit stops fitting in a block just past 4,000 observations: 4,000 measured 29,284,997 at an earlier
+SDK revision and forge release; this table's method reads about 18k higher at every size measured both
+ways, which leaves it under 30M.
 
 And the same table for input order rather than size, at a fixed N=400:
 
 | Input order | Naive commit | Apply diff |
 |---|---:|---:|
-| random | 2,396,164 | 44,961 |
-| ascending | 34,923,847 (**> 30M block**) | 44,770 |
+| random | 2,414,372 | 71,916 |
+| ascending | 34,942,061 (**> 30M block**) | 70,104 |
+
+The two applies differ only in what calldata costs: the payloads are the same 1,376 bytes, but the
+ascending set's small values carry 151 more zero bytes, which a transaction pays 4 gas for instead of
+16: 151 × 12 = 1,812, exactly the gap between 71,916 and 70,104. `test_inputOrderChangesComputeNotSettlement`
+takes that pricing out and requires the rest to be equal to the unit.
 
 The apply column is the point. It does not move with N, and it does not move with how hard the sort
 was. `test_applyCostIsIdenticalAcrossN` pins the strong form of that claim: payloads built from a
-250-observation commit and a 2,000-observation commit apply for **44,770 gas each — identical to the
+250-observation commit and a 2,000-observation commit apply for **71,928 gas each — identical to the
 unit**, not merely similar. The encoded payload is 1,376 bytes in every case, because every argument
 in it is fixed-width.
 
-**Production settlement, derived.** SortedOracle has not settled on-chain, so — as with OnchainLife —
-its figure is built from measured parts: real BLS verification (224,827) + tx base (21,000) + calldata
-for the 1,376-byte payload and `verifyAndUpdate`'s other arguments (~12,000) + the measured
-production-shaped apply (44,770) + the transition counter (~5,000) ≈ **~308,000 gas**.
+**Production settlement, measured.** The 102,161 above holds the quorum's signature check (13,968, from
+the Sepolia traces), the transaction base and calldata for the 1,376-byte payload and `verifyAndUpdate`'s
+other arguments, the SDK's digest and transition counter, and the production-shaped apply.
 
 On "six words": that is the *consumer's* contribution to the diff, and it is what the payload carries. The
 settlement transaction writes one slot more — the SDK's own `trackState` transition counter, in its
-ERC-7201 namespace — which is why the derivation above has a separate line for it.
+ERC-7201 namespace — which is why the settlement costs more than the apply alone.
 
-A never-committed oracle pays more for its *first* settlement — 147,672 to apply instead of 44,770 —
+A never-committed oracle pays more for its *first* settlement — 177,328 to apply instead of 71,928 —
 because each of the six words takes the zero-to-non-zero `SSTORE` path once. Steady state is the figure
 above.
 
-**Where the crossover is.** Measured against that ~308,000 floor, a plain on-chain commit is cheaper up
-to about **30 observations** (N=25 costs 289,702; N=50 costs 403,311). Above that the advantage grows
-superlinearly, because the naive side is superlinear and the settlement side is flat. This is a much
-earlier crossover than GuardedVault's ~66 depositors, for exactly that reason.
+**Where the crossover is.** Against that ~102,000 floor, a plain on-chain commit is cheaper only for a
+handful of observations. `test_crossover_smallN` measures a steady-state naive commit (the oracle
+committed before, then one more observation arrived), as a whole transaction: 60,022 at 2
+observations, 71,217 at 5, 91,797 at 10 and 166,196 at 25. Interpolating, the crossover is at about 13.
+Above it the advantage grows superlinearly, because the naive side is superlinear and the settlement
+side is flat.
 
 ### The part that isn't about money
 
 At N=400 with ordered input, and at N=5,000 with random input, the naive path stops being expensive and
 becomes impossible — it cannot fit in a block at any gas price. More pointedly, the *first* of those is
-reachable by ordinary well-behaved data. Gas Killer settles either one for ~308,000 gas, and the
+reachable by ordinary well-behaved data. Gas Killer settles either one for ~102,000 gas, and the
 algorithm's worst case becomes something the operator set schedules around rather than something an
 attacker exploits.
 
@@ -342,38 +354,50 @@ equivalence test alone; adding it to that manifest is outstanding work.
 
 Stated plainly, because the headline numbers depend on them.
 
-1. **Signature-verification cost is now measured, not estimated.** Earlier drafts added a 250,000-gas
-   guess. The figure used here, **224,827**, comes from tracing a real Sepolia `verifyAndUpdate`
-   (`0x865bf3ab…fb7c`) and reading the gas of the `BLSSignatureChecker` sub-call — the bulk of which is
-   the BN254 pairing precompile (113,000). The repo's test constant `QUORUM_VERIFY_FIXED_GAS = 250,000`
-   remains a deliberately conservative over-estimate for assertions — more so now that the SDK verifies
-   an aggregate Schnorr signature instead (see the note at the top).
-2. **One contract's settlement is real; the other's is derived.** GuardedVault's 300,944 is an actual
-   on-chain transaction. OnchainLife never settled on-chain (its 16.8M-gas simulation exceeded what the
-   operator's tracer could handle at the time), so its ~407,000 is built from measured parts and is
-   labelled as such wherever it appears. The Solidity tests themselves use a mock stake registry.
+1. **Signature-verification cost is traced, not estimated.** Earlier drafts added a 250,000-gas guess,
+   then the BLS SDK's traced 224,827. The figure used here, **13,968**, is the gas the
+   `SchnorrStakeRegistry`'s `isValidSignature` sub-call used in two real Sepolia settlements of
+   OnchainLife (`0xac6c5a3f…284e`, `0xc33248d1…71d5`), identical in both. It is for full participation;
+   each non-signer adds to it. The test constant `QUORUM_VERIFY_FIXED_GAS` is that check plus the 2,600
+   a settling contract pays for its cold first call to the registry (16,568). Added to an apply-only
+   figure it gives a **lower bound**, not an estimate: a settlement also pays the signature's calldata,
+   the SDK's digest, its transition-counter write and its latch, about 13k more for GuardedVault (60,371
+   against 73,637) and SortedOracle (88,496 against 102,161). The tests' logs label that sum "lower
+   bound"; the settlement figures quoted here are measured whole and don't use it.
+2. **The settlements quoted are measured locally; the verification term is from Sepolia.** Each
+   example's `test_settlementGas_productionShaped` runs the real SDK `verifyAndUpdate` as its own
+   transaction, with full-entropy signature bytes, against a target that has already settled once (so
+   the SDK's transition counter and the consumer's words are overwrites), wired to a `CheckFreeRegistry`
+   whose check costs a few hundred gas; then it adds the traced 13,968. Those few hundred gas, counted
+   twice, keep the figures slightly high. The tests compile for Cancun while Sepolia runs a later fork;
+   the one later pricing change that touches calldata (EIP-7623's floor) only binds transactions
+   dominated by calldata, which a settlement is not. The Sepolia board settled at 91,945 rather than
+   ~186,000 because its glider changes a few words per generation, not all 16.
 3. **Storage pricing — read this one carefully.** Under EIP-2200/2929 a slot whose value was zero at the
    *start of the transaction* is a "dirty" slot and costs 100 gas to write, versus 5,000 for overwriting a
-   committed non-zero word. The OnchainLife and GuardedVault `.bench.t.sol` suites deploy the apply target
-   inside the transaction they measure, which takes that discount and **understates apply cost by 2.6×** (OnchainLife: 53,410 measured
-   in-transaction vs **136,410** production-shaped). The apply/Gas Killer/Saving/Factor figures quoted
-   above are the **production-shaped** ones, measured against a target deployed in a prior transaction —
-   see `test/ColdApplyMeasure.t.sol`, which pins both numbers side by side. The naive columns come from
-   `setUp`-seeded (cold) vaults; the in-transaction warm sweep in `GuardedVault.bench.t.sol` is labelled a
-   lower bound for the same reason.
-4. **Gas is measured with `gasleft()` deltas**, not snapshot cheatcodes, which proved unreliable here.
+   committed non-zero word. A benchmark that deployed its apply target inside the transaction it measured
+   would take that discount. Under `isolate` the deploy is a transaction of its own, so every apply here
+   is production-shaped; `test/ColdApplyMeasure.t.sol` pins it, requiring a target deployed in the test
+   and one deployed in `setUp` to apply at the same cost (154,476 for OnchainLife, both one generation
+   in, so the generation word is an overwrite as on a live board). The naive columns come
+   from `setUp`-seeded (cold) state.
+4. **Gas is each call's own transaction, read with `vm.lastCallGas()`.** A `gasleft()` bracket around the
+   call would also count accounting outside it that grows with the test's own state: in the GuardedVault
+   sweep it added about 4.7k gas per 1,000 depositors to an apply that is identical at every N. Because
+   `isolate` is declared in `foundry.toml` rather than inherited (Forge 1.8 changed the default), forge
+   1.5.1 and 1.10.1 log identical figures. CI pins forge v1.10.1 all the same, because the suite
+   asserts exact gas equalities and this report quotes figures to the unit: a later release's metering
+   should move them in a PR that bumps the pin, not silently.
 5. **SortedOracle's naive column is cold; its apply column is steady-state.** Its observations are
    seeded in `setUp` — a prior transaction — so `commit` pays the 2,100-gas cold `SLOAD` per observation
-   a live oracle pays. Seeding them inside the measured transaction would leave them warm at 100 gas and
-   understate the naive path by millions. Symmetrically, each apply measurement uses its own target that
-   was deployed *and* committed in `setUp`: applying two diffs to one target would make the second write
-   warm and dirty (100 gas instead of 5,000) and fake a flat curve out of a warmth artifact.
-6. **Two apply measurements taken in sequence differ by a couple of hundred gas.** Every external call in
-   a transaction allocates fresh memory to encode its calldata, so successive `gasleft()`-delta
-   measurements carry allocation noise in either direction. It does not scale with N — with both payloads
-   built before either is applied, a 250-observation diff and a 2,000-observation diff cost **44,770 gas
-   each, identical to the unit** (`test_applyCostIsIdenticalAcrossN`). Where this report quotes a flat
-   apply cost, that test is the claim; the sweep tables show the noise.
+   a live oracle pays. Each apply measurement uses its own target that was deployed *and* committed in
+   `setUp`, so its six words are overwrites, as a live oracle's are.
+6. **Apply figures differ only with calldata content.** Measured as transactions, two applies of payloads
+   that differ in bytes but not length differ by the calldata pricing of those bytes (4 gas per zero
+   byte, 16 per non-zero) and nothing else: the N=400 order pair differs by exactly its calldata
+   pricing, the sweep tables' 24-gas spread across N is the same effect, and with byte-identical payloads `test_applyCostIsIdenticalAcrossN` measures
+   **71,928 gas each, identical to the unit**. Where this report quotes a flat apply cost, that test is
+   the claim.
 7. **The above-block-limit rows need a simulation profile that is not the default.** Any figure here
    whose *naive* cost exceeds ~30M — Quicksort at 209M on ordered input, the 36.1M `SortedOracle` commit,
    OnchainLife past one generation — can only be analyzed under `GK_SIM_PROFILE=unbounded`. The default is

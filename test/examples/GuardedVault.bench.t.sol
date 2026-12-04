@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {VaultTestKit} from "./GuardedVault.t.sol";
 import {GuardedVault} from "../../src/examples/guarded-vault/GuardedVault.sol";
 import {GuardedVaultExposed} from "../exposed/GuardedVaultExposed.sol";
+import {CheckFreeRegistry} from "../mocks/CheckFreeRegistry.sol";
 import {OffchainPayloadBuilder} from "../helpers/OffchainPayloadBuilder.sol";
 import {StateUpdateType} from "gas-killer-sdk/StateChangeHandlerLib.sol";
 
@@ -12,7 +13,7 @@ import {StateUpdateType} from "gas-killer-sdk/StateChangeHandlerLib.sol";
 ///         transaction. The benchmark proves it crosses a 30M mainnet block at a few thousand
 ///         depositors — so you simply cannot re-validate global safety on-chain at scale. With Gas
 ///         Killer the operator runs it off-chain and only the tiny O(K) share diff lands, collapsing
-///         a 2-account settle from tens of millions of gas to a few thousand.
+///         a 2-account settle from tens of millions of gas to a ~74k settlement.
 ///
 /// @dev Vaults are seeded with `vm.store` in `setUp()` (a separate, committed transaction) so the
 ///      measured invariant/settle calls hit cold slots — realistic costs. The measured ~4.6k gas per
@@ -48,9 +49,8 @@ contract GuardedVaultBench is VaultTestKit {
     }
 
     function _gasOfCheck(GuardedVaultExposed v) internal returns (uint256 used) {
-        uint256 g0 = gasleft();
         v.checkInvariant();
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     /// @notice The O(N) invariant grows linearly with depositors and crosses a 30M mainnet block.
@@ -72,13 +72,12 @@ contract GuardedVaultBench is VaultTestKit {
     ///         invariant on-chain) while the apply cost stays bounded — the diff is always the two
     ///         changed share slots + one log.
     ///
-    /// @dev WARM-STORAGE LOWER BOUND. This test seeds each vault with `vm.store` inside the *same*
-    ///      transaction it then measures, so every subsequent SLOAD is warm (100 gas) instead of cold
-    ///      (2100). That understates the naive cost by roughly 7x versus a real transaction reading
-    ///      storage fresh. The realistic, cold-storage numbers come from the setUp-seeded vaults in
-    ///      `test_checkInvariant_isLinearAndCrossesBlock` and `test_costCollapse_guardOffloaded`, and
-    ///      those are the ones quoted in docs/GAS-REPORT.md. Read this sweep as "even in the most
-    ///      favourable-to-naive framing, the apply cost still does not grow with N".
+    /// @dev Each vault here is seeded inside the test body, but under `isolate` the seeding and the
+    ///      settle are separate transactions, so the settle reads every slot cold, as the setUp-seeded
+    ///      vaults' calls do. "apply + verify" adds `QUORUM_VERIFY_FIXED_GAS` to the apply, which
+    ///      leaves out the rest of a settlement (the signature's calldata, the SDK's digest and
+    ///      transition counter), so it and the factor derived from it are a lower bound on the
+    ///      settlement cost; `test_settlementGas_productionShaped` measures the whole thing.
     function test_sweep_naiveGrowsWithDepositorsApplyStaysFlat() public {
         address[] memory users = new address[](2);
         users[0] = _depositor(0);
@@ -93,38 +92,32 @@ contract GuardedVaultBench is VaultTestKit {
 
             GuardedVaultExposed naiveVault = _newVault();
             _seedViaStore(naiveVault, n, 1000);
-            uint256 g0 = gasleft();
             naiveVault.settle(users, deltas);
-            uint256 naive = g0 - gasleft();
+            uint256 naive = vm.lastCallGas().gasTotalUsed;
 
             GuardedVaultExposed applyVault = _newVault();
             _seedViaStore(applyVault, n, 1000);
             bytes memory diff = _buildSettleDiff(naiveVault, users);
-            uint256 g1 = gasleft();
             applyVault.applyDiff(diff);
-            uint256 applied = g1 - gasleft();
+            uint256 applied = vm.lastCallGas().gasTotalUsed;
             uint256 prod = applied + QUORUM_VERIFY_FIXED_GAS;
 
             emit log_named_uint("depositors               ", n);
             emit log_named_uint("  naive guarded settle   ", naive);
             emit log_named_uint("  apply-diff gas         ", applied);
-            emit log_named_uint("  apply + verify (prod est) ", prod);
-            emit log_named_uint("  savings factor (naive/prod)", naive / prod);
+            emit log_named_uint("  apply + verify (lower bound)", prod);
+            emit log_named_uint("  factor (naive / lower bound)", naive / prod);
 
             if (i == 0) firstApply = applied;
-            // The diff is structurally the same at every N — two share slots + one log — so the apply
-            // cost is BOUNDED by a small constant rather than scaling with depositors. We assert the
-            // bound, not byte-equality: these readings drift a few thousand gas with the surrounding
-            // test's memory/warm-slot state (the standalone 8000-depositor case below measures LOWER
-            // than 3000 here, which is what proves the drift is measurement context, not real scaling).
-            assertLt(applied, 50_000, "apply-diff must stay bounded regardless of depositor count");
+            // The diff is the same at every N — two share slots + one log — so applying it must cost
+            // exactly the same whatever the depositor count.
+            assertEq(applied, firstApply, "apply-diff must not change with the depositor count");
             assertLt(applied, naive / 20, "apply-diff must stay far below the naive guarded settle");
-            firstApply; // silence unused-var warning while keeping the reading logged above
         }
     }
 
     /// @notice A tiny 2-account settle: naive (which re-runs the O(N) guard) is gas-explosive, while
-    ///         the Gas Killer apply-diff (2 share writes + a log) is a few thousand gas — the operator
+    ///         the Gas Killer apply-diff (2 share writes + a log) is ~44k gas as a transaction — the operator
     ///         paid the invariant cost off-chain.
     function test_costCollapse_guardOffloaded() public {
         address[] memory users = new address[](2);
@@ -135,24 +128,88 @@ contract GuardedVaultBench is VaultTestKit {
         deltas[1] = 200;
 
         // Naive guarded settle on the big vault: dominated by the O(N) invariant re-check.
-        uint256 g0 = gasleft();
         bigVault.settle(users, deltas);
-        uint256 naive = g0 - gasleft();
+        uint256 naive = vm.lastCallGas().gasTotalUsed;
 
         // Gas Killer apply-diff: just the two changed share slots + a Settled log.
         bytes memory diff = _buildSettleDiff(bigVault, users); // bigVault already at post-settle state
         GuardedVaultExposed fresh = _newVault();
         _seedViaStore(fresh, BIG_N, 1000);
-        uint256 g1 = gasleft();
         fresh.applyDiff(diff);
-        uint256 applyGas = g1 - gasleft();
+        uint256 applyGas = vm.lastCallGas().gasTotalUsed;
 
         emit log_named_uint("naive guarded settle gas    ", naive);
         emit log_named_uint("apply diff gas              ", applyGas);
-        emit log_named_uint("apply + QUORUM_VERIFY (prod)   ", applyGas + QUORUM_VERIFY_FIXED_GAS);
+        emit log_named_uint("apply + QUORUM_VERIFY (lower bound)", applyGas + QUORUM_VERIFY_FIXED_GAS);
 
         assertGt(naive, MAINNET_BLOCK_GAS, "naive guarded settle exceeds a 30M block at 8000 depositors");
-        assertLt(applyGas, 200_000, "apply-diff is a few thousand gas regardless of depositor count");
+        assertLt(applyGas, 200_000, "apply-diff is ~44k gas regardless of depositor count");
         assertLt(applyGas, naive / 100, "Gas Killer collapses the guard cost by >100x");
+    }
+
+    /// @notice A steady-state 2-account settlement, priced as production pays it (see
+    ///         `_settlementGas`). The figure docs/GAS-REPORT.md quotes; independent of N.
+    function test_settlementGas_productionShaped() public {
+        GuardedVaultExposed target = new GuardedVaultExposed(avs, address(new CheckFreeRegistry()), MAX_BPS);
+        _seedViaStore(target, SIZES[0], 1000);
+        // A first settlement leaves the SDK's transition counter non-zero, as on a live vault.
+        _verify(target, _settledDiff(0, 1), GuardedVault.settle.selector);
+
+        uint256 settled = _settlementGas(target, _settledDiff(2, 3), GuardedVault.settle.selector);
+        emit log_named_uint("settlement, 2-account settle (production)", settled);
+        assertLt(settled, MAINNET_BLOCK_GAS, "settlement must fit in a block");
+    }
+
+    /// @notice Where Gas Killer starts to pay: a steady-state naive settle at small depositor counts
+    ///         against the measured settlement. Both sides are whole transactions, so the comparison
+    ///         is total against total; the crossover docs/GAS-REPORT.md quotes is read from this log.
+    function test_crossover_smallN() public {
+        GuardedVaultExposed target = new GuardedVaultExposed(avs, address(new CheckFreeRegistry()), MAX_BPS);
+        _seedViaStore(target, SIZES[0], 1000);
+        _verify(target, _settledDiff(0, 1), GuardedVault.settle.selector);
+        uint256 settled = _settlementGas(target, _settledDiff(2, 3), GuardedVault.settle.selector);
+        emit log_named_uint("Gas Killer settlement     ", settled);
+
+        // 3 is the smallest vault this settle fits: the 50% concentration cap rejects moving 200 of
+        // 2,000 shares to one of two depositors.
+        uint256[6] memory ns = [uint256(3), 5, 10, 25, 50, 100];
+        uint256 last;
+        for (uint256 i = 0; i < ns.length; i++) {
+            GuardedVaultExposed v = _newVault();
+            _seedViaStore(v, ns[i], 1000);
+            // A first settle leaves the SDK's transition counter non-zero, as on a live vault; the
+            // measured one moves the shares back, so no account drifts toward the cap.
+            _naiveSettle(v, 0, 1);
+            _naiveSettle(v, 1, 0);
+            uint256 naive = vm.lastCallGas().gasTotalUsed;
+            emit log_named_uint("depositors               ", ns[i]);
+            emit log_named_uint("  naive settle (steady)  ", naive);
+            if (i > 0) assertGt(naive, last, "the naive settle must grow with depositors");
+            last = naive;
+        }
+    }
+
+    function _naiveSettle(GuardedVaultExposed v, uint256 a, uint256 b) internal {
+        address[] memory users = new address[](2);
+        users[0] = _depositor(a);
+        users[1] = _depositor(b);
+        int256[] memory deltas = new int256[](2);
+        deltas[0] = -200;
+        deltas[1] = 200;
+        v.settle(users, deltas);
+    }
+
+    /// @dev The diff of moving 200 shares from depositor `a` to depositor `b` on a seeded vault.
+    function _settledDiff(uint256 a, uint256 b) internal returns (bytes memory) {
+        GuardedVaultExposed v = _newVault();
+        _seedViaStore(v, SIZES[0], 1000);
+        address[] memory users = new address[](2);
+        users[0] = _depositor(a);
+        users[1] = _depositor(b);
+        int256[] memory deltas = new int256[](2);
+        deltas[0] = -200;
+        deltas[1] = 200;
+        v.settle(users, deltas);
+        return _buildSettleDiff(v, users);
     }
 }

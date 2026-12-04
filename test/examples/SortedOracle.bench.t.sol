@@ -4,6 +4,8 @@ pragma solidity ^0.8.13;
 import {SortedOracleTestKit} from "./SortedOracle.t.sol";
 import {SortedOracle} from "../../src/examples/sorted-oracle/SortedOracle.sol";
 import {SortedOracleExposed} from "../exposed/SortedOracleExposed.sol";
+import {DiffApplier} from "../exposed/DiffApplier.sol";
+import {CheckFreeRegistry} from "../mocks/CheckFreeRegistry.sol";
 
 /// @notice Honest gas benchmarks for SortedOracle. The headline: the naive on-chain `commit` grows
 ///         with the observation count *and* with how badly ordered the observations happen to be —
@@ -22,9 +24,10 @@ import {SortedOracleExposed} from "../exposed/SortedOracleExposed.sol";
 ///            5,000), which would fake a "flat" curve that is really just a warmth artifact. Each
 ///            target here is committed in a prior transaction and then used exactly once.
 ///
-///         Gas is measured with `gasleft()` deltas around the external call. Apply-diff numbers
-///         EXCLUDE the fixed QUORUM_VERIFY_FIXED_GAS (~250k) a production submission adds; that overhead
-///         is constant in N, so the shape is unchanged.
+///         Each call is measured as its own transaction (see BenchmarkBase). Apply-diff numbers
+///         exclude the rest of a settlement, which is constant in N, so the shape is unchanged.
+///         "apply + verify" adds only the signature check (`QUORUM_VERIFY_FIXED_GAS`) and is a lower
+///         bound; `test_settlementGas_productionShaped` measures a whole settlement.
 contract SortedOracleBench is SortedOracleTestKit {
     /// @notice Oracles seeded in `setUp` so their observations are cold when a commit reads them.
     SortedOracle[4] internal sweepOracles;
@@ -73,16 +76,23 @@ contract SortedOracleBench is SortedOracleTestKit {
     }
 
     function _gasOfCommit(SortedOracle o) internal returns (uint256 used) {
-        uint256 g0 = gasleft();
         o.commit();
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
+    }
+
+    /// @dev The calldata cost a transaction pays to call `applyDiff(diff)`: 4 gas per zero byte and
+    ///      16 per non-zero byte (EIP-2028).
+    function _calldataGas(bytes memory diff) internal pure returns (uint256 gas) {
+        bytes memory data = abi.encodeCall(DiffApplier.applyDiff, (diff));
+        for (uint256 i = 0; i < data.length; i++) {
+            gas += data[i] == 0 ? 4 : 16;
+        }
     }
 
     function _gasOfApply(bytes memory diff) internal returns (uint256 used) {
         SortedOracleExposed t = _nextTarget();
-        uint256 g0 = gasleft();
         t.applyDiff(diff);
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     /// @notice The headline curve: sweep the observation count and show the naive commit climbing
@@ -100,14 +110,15 @@ contract SortedOracleBench is SortedOracleTestKit {
             emit log_named_uint("observations             ", ns[i]);
             emit log_named_uint("  naive commit gas       ", naive);
             emit log_named_uint("  apply-diff gas         ", applied);
-            emit log_named_uint("  apply + verify (prod est) ", production);
-            emit log_named_uint("  savings factor         ", naive / production);
+            emit log_named_uint("  apply + verify (lower bound)", production);
+            emit log_named_uint("  factor (naive / lower bound)", naive / production);
 
             if (i == 0) firstApply = applied;
             // The whole point: apply cost does not grow with the compute that produced the diff.
             // Identical payloads apply for an identical cost to the gas — proven exactly by
             // `test_applyCostIsIdenticalAcrossN`. The few tens of gas of spread across this sweep are
-            // harness noise from per-call memory allocation, not growth with N.
+            // calldata pricing: each N's payload has the same length but a different count of zero
+            // bytes, which a transaction pays 4 gas for instead of 16. It is not growth with N.
             assertApproxEqAbs(applied, firstApply, 200, "apply-diff must stay flat across N");
             assertLt(production, naive, "Gas Killer must be cheaper than committing on-chain");
         }
@@ -132,12 +143,17 @@ contract SortedOracleBench is SortedOracleTestKit {
         emit log_named_uint("compute penalty factor      ", naiveAscending / naiveRandom);
 
         assertGt(naiveAscending, naiveRandom * 10, "ordered input must cost far more to compute");
-        // Each external call in a transaction allocates fresh memory to encode its calldata, so two
-        // apply measurements taken in sequence differ by a couple of hundred gas in whichever
-        // direction the allocator happens to fall. The exact claim — identical payloads costing an
-        // identical number of gas — is pinned in `test_applyCostIsIdenticalAcrossN`, where both
-        // payloads are built up front and the two measurements agree to the unit.
-        assertApproxEqAbs(applyAscending, applyRandom, 500, "settlement must not depend on the sort's difficulty");
+        // The two payloads are the same length but not the same bytes, and under `isolate` each
+        // measured call pays its calldata as a transaction would: 4 gas per zero byte, 16 per
+        // non-zero. The ascending set's small values carry ~150 more zero bytes than the random
+        // set's hashes, about 1.8k gas cheaper. That is pricing of the result, not of the sort, so
+        // it is taken out before comparing, and what remains is equal to the unit. `_calldataGas`
+        // assumes the pricing of the `evm_version` foundry.toml pins (cancun).
+        assertEq(
+            applyAscending - _calldataGas(diffAscending),
+            applyRandom - _calldataGas(diffRandom),
+            "settlement must not depend on the sort's difficulty"
+        );
         assertGt(naiveAscending, MAINNET_BLOCK_GAS, "ascending input at N=400 must exceed a 30M block");
     }
 
@@ -149,7 +165,7 @@ contract SortedOracleBench is SortedOracleTestKit {
 
         emit log_named_uint("naive commit, N=5000", naive);
         emit log_named_uint("apply-diff          ", applied);
-        emit log_named_uint("apply + verify (prod)  ", applied + QUORUM_VERIFY_FIXED_GAS);
+        emit log_named_uint("apply + verify (lower bound)", applied + QUORUM_VERIFY_FIXED_GAS);
         emit log_named_uint("mainnet block gas   ", MAINNET_BLOCK_GAS);
 
         assertGt(naive, MAINNET_BLOCK_GAS, "5,000 observations must exceed a 30M mainnet block");
@@ -167,15 +183,14 @@ contract SortedOracleBench is SortedOracleTestKit {
         bytes memory diff = _buildOracleDiff(source);
 
         SortedOracleExposed fresh = new SortedOracleExposed(avs, address(registry));
-        uint256 g0 = gasleft();
         fresh.applyDiff(diff);
-        uint256 firstEver = g0 - gasleft();
+        uint256 firstEver = vm.lastCallGas().gasTotalUsed;
 
         uint256 steadyState = _gasOfApply(diff);
 
         emit log_named_uint("apply, first commit ever (zero slots)", firstEver);
         emit log_named_uint("apply, steady state (production)     ", steadyState);
-        emit log_named_uint("steady state + QUORUM_VERIFY (prod est) ", steadyState + QUORUM_VERIFY_FIXED_GAS);
+        emit log_named_uint("steady state + QUORUM_VERIFY (lower bound)", steadyState + QUORUM_VERIFY_FIXED_GAS);
 
         assertLt(steadyState, firstEver, "overwriting committed words must cost less than first-ever writes");
         assertEq(COMMIT_OPS, 7, "a commit is always six stores and one log");
@@ -205,5 +220,50 @@ contract SortedOracleBench is SortedOracleTestKit {
         emit log_named_uint("apply, diff from N=2000", appliedLarge);
 
         assertEq(appliedLarge, appliedSmall, "settlement cost must be identical, not merely similar");
+    }
+
+    /// @notice A steady-state settlement of a 500-observation commit, priced as production pays it
+    ///         (see `_settlementGas`). The figure docs/GAS-REPORT.md quotes; independent of N.
+    function test_settlementGas_productionShaped() public {
+        uint256 settled = _steadySettlement();
+        emit log_named_uint("settlement, steady state (production)", settled);
+        assertLt(settled, MAINNET_BLOCK_GAS, "settlement must fit in a block");
+    }
+
+    /// @notice Where Gas Killer starts to pay: a steady-state naive commit at small observation
+    ///         counts against the measured settlement. Both sides are whole transactions, so the
+    ///         comparison is total against total; the crossover docs/GAS-REPORT.md quotes is read from
+    ///         this log. Steady state: the oracle committed once before, then one more observation
+    ///         arrived, so the commit overwrites its words rather than writing them for the first time.
+    function test_crossover_smallN() public {
+        uint256 settled = _steadySettlement();
+        emit log_named_uint("Gas Killer settlement     ", settled);
+
+        uint256[6] memory ns = [uint256(2), 5, 10, 25, 50, 100];
+        uint256 last;
+        for (uint256 i = 0; i < ns.length; i++) {
+            SortedOracle o = _deployOracle();
+            _seed(o, _randomObservations(23, ns[i] - 1));
+            o.commit();
+            o.report(uint256(keccak256(abi.encode("late", ns[i]))));
+            uint256 naive = _gasOfCommit(o);
+            emit log_named_uint("observations             ", ns[i]);
+            emit log_named_uint("  naive commit (steady)  ", naive);
+            if (i > 0) assertGt(naive, last, "the naive commit must grow with observations");
+            last = naive;
+        }
+    }
+
+    /// @dev A steady-state settlement of a 500-observation commit, priced as production pays it.
+    function _steadySettlement() internal returns (uint256) {
+        SortedOracleExposed target = new SortedOracleExposed(avs, address(new CheckFreeRegistry()));
+        // A first commit leaves the six words and the SDK's transition counter non-zero.
+        target.reportBatch(_randomObservations(999, 8));
+        target.commit();
+
+        SortedOracle source = _deployOracle();
+        _seed(source, _randomObservations(17, 500));
+        source.commit();
+        return _settlementGas(target, _buildOracleDiff(source), SortedOracle.commit.selector);
     }
 }
