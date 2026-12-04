@@ -21,15 +21,20 @@ abstract contract BenchmarkBase is Test {
     ///      only exists so a naive function can *execute* inside a test long enough to be measured.
     uint256 internal constant MAINNET_BLOCK_GAS = 30_000_000;
 
+    /// @notice Gas the aggregate-Schnorr registry's `isValidSignature` used inside real settlements.
+    /// @dev Read from the call traces of two Sepolia settlements of OnchainLife under the
+    ///      aggregate-Schnorr SDK (0xac6c5a3f…284e and 0xc33248d1…71d5; see docs/GAS-REPORT.md): 13,968
+    ///      in both. Full participation; each non-signer adds to it.
+    uint256 internal constant SCHNORR_CHECK_GAS = 13_968;
+
     /// @notice What verifying the quorum's signature adds to a real settlement: N-independent.
-    /// @dev Taken from traced Sepolia settlements of OnchainLife under the aggregate-Schnorr SDK
-    ///      (0xac6c5a3f…284e and 0xc33248d1…71d5; see docs/GAS-REPORT.md): the registry's
-    ///      signature check used 13,968 gas in both, and the settling contract's first call to the
-    ///      registry pays 2,600 for cold account access. The MockSchnorrStakeRegistry these tests use
-    ///      does NO crypto, so apply-diff gas measured here EXCLUDES this cost — add it back when
-    ///      quoting a production figure. It is constant in N, so it does not change the shape of the
-    ///      "flat apply-diff vs. super-linear naive" comparison.
-    uint256 internal constant QUORUM_VERIFY_FIXED_GAS = 13_968 + 2_600;
+    /// @dev The registry's check plus the 2,600 the settling contract pays for its cold first call to
+    ///      the registry. The MockSchnorrStakeRegistry these tests use does NO crypto, so apply-diff gas
+    ///      measured here EXCLUDES this cost — add it back when quoting a production figure. It is
+    ///      constant in N, so it does not change the shape of the "flat apply-diff vs. super-linear
+    ///      naive" comparison. `_settlementGas` measures the rest of a settlement rather than adding
+    ///      this to an apply.
+    uint256 internal constant QUORUM_VERIFY_FIXED_GAS = SCHNORR_CHECK_GAS + 2_600;
 
     /// @notice A placeholder aggregate Schnorr signature with no non-signers; the mock ignores it.
     function _placeholderSignature() internal pure returns (uint256 s, address rAddr, address[] memory nonSigners) {
@@ -60,6 +65,29 @@ abstract contract BenchmarkBase is Test {
         (uint32 referenceBlockNumber, uint256 transitionIndex) = _prepVerify(c);
         (uint256 s, address rAddr, address[] memory nonSigners) = _placeholderSignature();
         c.verifyAndUpdate(referenceBlockNumber, storageUpdates, transitionIndex, targetFunction, s, rAddr, nonSigners);
+    }
+
+    /// @notice A settlement priced as a production transaction pays it: `verifyAndUpdate` measured as
+    ///         its own transaction, plus the traced aggregate-Schnorr check.
+    /// @dev `c` must be wired to a `CheckFreeRegistry`, so the measurement holds everything but the
+    ///      check: base cost, calldata (with a full-entropy signature, as a real one is), the cold
+    ///      call to the registry, the SDK's digest, transition counter and latch, and the apply. For
+    ///      steady state, settle `c` once first so its transition counter is already non-zero.
+    function _settlementGas(GasKillerSDK c, bytes memory storageUpdates, bytes4 targetFunction)
+        internal
+        returns (uint256)
+    {
+        (uint32 referenceBlockNumber, uint256 transitionIndex) = _prepVerify(c);
+        c.verifyAndUpdate(
+            referenceBlockNumber,
+            storageUpdates,
+            transitionIndex,
+            targetFunction,
+            uint256(keccak256("signature s")),
+            address(uint160(uint256(keccak256("signature R")))),
+            new address[](0)
+        );
+        return vm.lastCallGas().gasTotalUsed + SCHNORR_CHECK_GAS;
     }
 
     /// @notice Deploy a fresh mock registry reporting full participation, so every quorum passes.

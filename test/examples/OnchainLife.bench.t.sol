@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {LifeTestKit} from "./OnchainLife.t.sol";
 import {OnchainLife} from "../../src/examples/onchain-life/OnchainLife.sol";
 import {OnchainLifeExposed} from "../exposed/OnchainLifeExposed.sol";
+import {CheckFreeRegistry} from "../mocks/CheckFreeRegistry.sol";
 
 /// @notice Honest gas benchmarks for OnchainLife. The headline: the naive on-chain `step` grows with
 ///         the number of generations and crosses a 30M mainnet block within ~2 generations, while the
@@ -100,5 +101,21 @@ contract OnchainLifeBench is LifeTestKit {
         emit log_named_uint("naive step(2) gas", naive);
         emit log_named_uint("mainnet block gas", MAINNET_BLOCK_GAS);
         assertGt(naive, MAINNET_BLOCK_GAS, "two generations already exceed a 30M mainnet block");
+    }
+
+    /// @notice A steady-state settlement of one generation, priced as production pays it (see
+    ///         `_settlementGas`). These are the settlement figures docs/GAS-REPORT.md quotes.
+    function test_settlementGas_productionShaped() public {
+        uint256[16] memory seed = _randomSeed(42);
+        OnchainLife source = new OnchainLife(avs, address(registry), seed);
+        OnchainLifeExposed target = new OnchainLifeExposed(avs, address(new CheckFreeRegistry()), seed);
+        // A first settlement leaves the SDK's transition counter non-zero, as on a live board.
+        source.step(1);
+        _verify(target, _buildLifeDiff(source), OnchainLife.step.selector);
+
+        source.step(1);
+        uint256 settled = _settlementGas(target, _buildLifeDiff(source), OnchainLife.step.selector);
+        emit log_named_uint("settlement, one generation (production)", settled);
+        assertLt(settled, MAINNET_BLOCK_GAS, "settlement must fit in a block");
     }
 }

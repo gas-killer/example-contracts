@@ -48,6 +48,7 @@ contract MockSchnorrStakeRegistry is ISchnorrStakeRegistry {
     function isValidSignature(bytes32 message, uint256, address, address[] calldata, uint256)
         external
         view
+        virtual
         returns (bool)
     {
         if (expectedDigest != bytes32(0) && message != expectedDigest) return false;

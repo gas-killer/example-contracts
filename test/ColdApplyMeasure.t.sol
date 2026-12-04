@@ -5,17 +5,17 @@ import {LifeTestKit} from "./examples/OnchainLife.t.sol";
 import {OnchainLife} from "../src/examples/onchain-life/OnchainLife.sol";
 import {OnchainLifeExposed} from "./exposed/OnchainLifeExposed.sol";
 
-/// @notice Measures apply-diff gas the way PRODUCTION pays it.
+/// @notice Pins that the benchmarks' apply figures are production-shaped.
 ///
-///         The `.bench.t.sol` suites deploy the apply target inside the same transaction they measure.
-///         Under EIP-2200/2929 a slot whose value at transaction start was zero is a "dirty" slot, so
-///         each of those SSTOREs is charged 100 gas instead of the 5,000 a real, already-deployed
-///         contract pays to overwrite a non-zero word. That understates the apply cost — the one number
-///         Gas Killer's pitch rests on.
+///         Under EIP-2200/2929 a slot whose value at transaction start was zero is a "dirty" slot, so an
+///         SSTORE to it is charged 100 gas instead of the 5,000 a real, already-deployed contract pays to
+///         overwrite a non-zero word. A target deployed in the same transaction as the apply would take
+///         that discount and understate the apply cost — the one number Gas Killer's pitch rests on.
 ///
-///         Here the apply target is deployed AND seeded in `setUp`, i.e. a prior committed transaction,
-///         so its board words are non-zero at the start of the measured call and the writes are charged
-///         at production rates. These are the figures docs/GAS-REPORT.md quotes.
+///         foundry.toml declares `isolate`, so every top-level call a test makes is its own transaction,
+///         deploys included: a target deployed in the test is already committed when the apply runs.
+///         This test applies one diff to a target deployed in the test and to one deployed in `setUp`,
+///         and requires the two to cost the same.
 contract ColdApplyMeasureTest is LifeTestKit {
     OnchainLife internal computed; // stepped, to source the diff
     OnchainLifeExposed internal target; // deployed+seeded in setUp => production-shaped storage
@@ -34,26 +34,27 @@ contract ColdApplyMeasureTest is LifeTestKit {
         t = new OnchainLifeExposed(avs, address(registry), seed);
     }
 
-    /// @notice Same diff, applied to an in-transaction target vs a prior-transaction target.
-    ///         The delta is the EIP-2200 dirty-slot discount the benchmarks were silently taking.
+    /// @notice Same diff, applied to a target deployed in the test vs one deployed in `setUp`.
     function test_applyGas_inTxVsProductionShaped() public {
         bytes memory diff = setUpCold(1);
 
-        // (A) target created in THIS transaction — what the .bench suites measure.
-        OnchainLifeExposed inTx = _coldTarget();
-        inTx.applyDiff(diff);
-        uint256 warmish = vm.lastCallGas().gasTotalUsed;
+        // (A) target created in the test — what the .bench suites measure.
+        OnchainLifeExposed inTestTarget = _coldTarget();
+        inTestTarget.applyDiff(diff);
+        uint256 inTest = vm.lastCallGas().gasTotalUsed;
 
         // (B) target created in setUp (prior tx) — production-shaped.
         target.applyDiff(diff);
         uint256 cold = vm.lastCallGas().gasTotalUsed;
 
-        emit log_named_uint("apply, target deployed in-tx (bench figure)", warmish);
-        emit log_named_uint("apply, target deployed in a prior tx (production)", cold);
+        emit log_named_uint("apply, target deployed in the test", inTest);
+        emit log_named_uint("apply, target deployed in setUp (production)", cold);
         emit log_named_uint("production + QUORUM_VERIFY estimate", cold + QUORUM_VERIFY_FIXED_GAS);
-        emit log_named_uint("understatement factor x100", (cold * 100) / warmish);
 
-        assertGt(cold, warmish, "a production-shaped apply must cost MORE than the in-tx measurement");
+        // Under `isolate` (foundry.toml) the deploy is its own transaction too, so its storage is
+        // committed before the apply and the discount is gone. If this fails, isolation is off and
+        // every `.bench` apply figure is understated.
+        assertEq(inTest, cold, "a target deployed in the test must apply at production cost");
     }
 
     /// @dev Foundry runs `setUp` in its own transaction before each test, so `target`'s board words are

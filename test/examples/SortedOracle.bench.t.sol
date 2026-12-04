@@ -5,6 +5,7 @@ import {SortedOracleTestKit} from "./SortedOracle.t.sol";
 import {SortedOracle} from "../../src/examples/sorted-oracle/SortedOracle.sol";
 import {SortedOracleExposed} from "../exposed/SortedOracleExposed.sol";
 import {DiffApplier} from "../exposed/DiffApplier.sol";
+import {CheckFreeRegistry} from "../mocks/CheckFreeRegistry.sol";
 
 /// @notice Honest gas benchmarks for SortedOracle. The headline: the naive on-chain `commit` grows
 ///         with the observation count *and* with how badly ordered the observations happen to be —
@@ -221,5 +222,21 @@ contract SortedOracleBench is SortedOracleTestKit {
         emit log_named_uint("apply, diff from N=2000", appliedLarge);
 
         assertEq(appliedLarge, appliedSmall, "settlement cost must be identical, not merely similar");
+    }
+
+    /// @notice A steady-state settlement of a 500-observation commit, priced as production pays it
+    ///         (see `_settlementGas`). The figure docs/GAS-REPORT.md quotes; independent of N.
+    function test_settlementGas_productionShaped() public {
+        SortedOracleExposed target = new SortedOracleExposed(avs, address(new CheckFreeRegistry()));
+        // A first commit leaves the six words and the SDK's transition counter non-zero.
+        target.reportBatch(_randomObservations(999, 8));
+        target.commit();
+
+        SortedOracle source = _deployOracle();
+        _seed(source, _randomObservations(17, 500));
+        source.commit();
+        uint256 settled = _settlementGas(target, _buildOracleDiff(source), SortedOracle.commit.selector);
+        emit log_named_uint("settlement, steady state (production)", settled);
+        assertLt(settled, MAINNET_BLOCK_GAS, "settlement must fit in a block");
     }
 }

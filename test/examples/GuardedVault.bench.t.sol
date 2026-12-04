@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {VaultTestKit} from "./GuardedVault.t.sol";
 import {GuardedVault} from "../../src/examples/guarded-vault/GuardedVault.sol";
 import {GuardedVaultExposed} from "../exposed/GuardedVaultExposed.sol";
+import {CheckFreeRegistry} from "../mocks/CheckFreeRegistry.sol";
 import {OffchainPayloadBuilder} from "../helpers/OffchainPayloadBuilder.sol";
 import {StateUpdateType} from "gas-killer-sdk/StateChangeHandlerLib.sol";
 
@@ -145,5 +146,32 @@ contract GuardedVaultBench is VaultTestKit {
         assertGt(naive, MAINNET_BLOCK_GAS, "naive guarded settle exceeds a 30M block at 8000 depositors");
         assertLt(applyGas, 200_000, "apply-diff is a few thousand gas regardless of depositor count");
         assertLt(applyGas, naive / 100, "Gas Killer collapses the guard cost by >100x");
+    }
+
+    /// @notice A steady-state 2-account settlement, priced as production pays it (see
+    ///         `_settlementGas`). The figure docs/GAS-REPORT.md quotes; independent of N.
+    function test_settlementGas_productionShaped() public {
+        GuardedVaultExposed target = new GuardedVaultExposed(avs, address(new CheckFreeRegistry()), MAX_BPS);
+        _seedViaStore(target, SIZES[0], 1000);
+        // A first settlement leaves the SDK's transition counter non-zero, as on a live vault.
+        _verify(target, _settledDiff(0, 1), GuardedVault.settle.selector);
+
+        uint256 settled = _settlementGas(target, _settledDiff(2, 3), GuardedVault.settle.selector);
+        emit log_named_uint("settlement, 2-account settle (production)", settled);
+        assertLt(settled, MAINNET_BLOCK_GAS, "settlement must fit in a block");
+    }
+
+    /// @dev The diff of moving 200 shares from depositor `a` to depositor `b` on a seeded vault.
+    function _settledDiff(uint256 a, uint256 b) internal returns (bytes memory) {
+        GuardedVaultExposed v = _newVault();
+        _seedViaStore(v, SIZES[0], 1000);
+        address[] memory users = new address[](2);
+        users[0] = _depositor(a);
+        users[1] = _depositor(b);
+        int256[] memory deltas = new int256[](2);
+        deltas[0] = -200;
+        deltas[1] = 200;
+        v.settle(users, deltas);
+        return _buildSettleDiff(v, users);
     }
 }
