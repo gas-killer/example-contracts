@@ -99,10 +99,14 @@ contract GuardedVaultBench is VaultTestKit {
 
             GuardedVaultExposed applyVault = _newVault();
             _seedViaStore(applyVault, n, 1000);
-            bytes memory diff = _buildSettleDiff(naiveVault, users);
+            // Encode the call before the bracket and make it low-level: this loop's own memory grows
+            // with N, and encoding inside the bracket would charge that growth's quadratic expansion
+            // cost to the apply.
+            bytes memory call = abi.encodeCall(applyVault.applyDiff, (_buildSettleDiff(naiveVault, users)));
             uint256 g1 = gasleft();
-            applyVault.applyDiff(diff);
+            (bool ok,) = address(applyVault).call(call);
             uint256 applied = g1 - gasleft();
+            assertTrue(ok, "applyDiff reverted");
             uint256 prod = applied + QUORUM_VERIFY_FIXED_GAS;
 
             emit log_named_uint("depositors               ", n);
@@ -113,13 +117,10 @@ contract GuardedVaultBench is VaultTestKit {
 
             if (i == 0) firstApply = applied;
             // The diff is structurally the same at every N — two share slots + one log — so the apply
-            // cost is BOUNDED by a small constant rather than scaling with depositors. We assert the
-            // bound, not byte-equality: these readings drift a few thousand gas with the surrounding
-            // test's memory/warm-slot state (the standalone 8000-depositor case below measures LOWER
-            // than 3000 here, which is what proves the drift is measurement context, not real scaling).
-            // WIP assertLt(applied, 50_000, "apply-diff must stay bounded regardless of depositor count");
+            // cost must not move with the depositor count. Measured as above it agrees to within a
+            // few gas; the tolerance only absorbs return-data handling, not growth.
+            assertApproxEqAbs(applied, firstApply, 100, "apply-diff must stay flat regardless of depositor count");
             assertLt(applied, naive / 20, "apply-diff must stay far below the naive guarded settle");
-            firstApply; // silence unused-var warning while keeping the reading logged above
         }
     }
 
