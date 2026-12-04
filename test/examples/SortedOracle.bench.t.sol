@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {SortedOracleTestKit} from "./SortedOracle.t.sol";
 import {SortedOracle} from "../../src/examples/sorted-oracle/SortedOracle.sol";
 import {SortedOracleExposed} from "../exposed/SortedOracleExposed.sol";
+import {DiffApplier} from "../exposed/DiffApplier.sol";
 
 /// @notice Honest gas benchmarks for SortedOracle. The headline: the naive on-chain `commit` grows
 ///         with the observation count *and* with how badly ordered the observations happen to be —
@@ -81,7 +82,7 @@ contract SortedOracleBench is SortedOracleTestKit {
     /// @dev The calldata cost a transaction pays to call `applyDiff(diff)`: 4 gas per zero byte and
     ///      16 per non-zero byte (EIP-2028).
     function _calldataGas(bytes memory diff) internal pure returns (uint256 gas) {
-        bytes memory data = abi.encodeCall(SortedOracleExposed.applyDiff, (diff));
+        bytes memory data = abi.encodeCall(DiffApplier.applyDiff, (diff));
         for (uint256 i = 0; i < data.length; i++) {
             gas += data[i] == 0 ? 4 : 16;
         }
