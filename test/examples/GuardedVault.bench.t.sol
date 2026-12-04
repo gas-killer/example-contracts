@@ -170,14 +170,17 @@ contract GuardedVaultBench is VaultTestKit {
         uint256 settled = _settlementGas(target, _settledDiff(2, 3), GuardedVault.settle.selector);
         emit log_named_uint("Gas Killer settlement     ", settled);
 
-        uint256[6] memory ns = [uint256(2), 5, 10, 25, 50, 100];
+        // 3 is the smallest vault this settle fits: the 50% concentration cap rejects moving 200 of
+        // 2,000 shares to one of two depositors.
+        uint256[6] memory ns = [uint256(3), 5, 10, 25, 50, 100];
         uint256 last;
         for (uint256 i = 0; i < ns.length; i++) {
             GuardedVaultExposed v = _newVault();
             _seedViaStore(v, ns[i], 1000);
-            // A first settle leaves the SDK's transition counter non-zero, as on a live vault.
+            // A first settle leaves the SDK's transition counter non-zero, as on a live vault; the
+            // measured one moves the shares back, so no account drifts toward the cap.
             _naiveSettle(v, 0, 1);
-            _naiveSettle(v, 0, 1);
+            _naiveSettle(v, 1, 0);
             uint256 naive = vm.lastCallGas().gasTotalUsed;
             emit log_named_uint("depositors               ", ns[i]);
             emit log_named_uint("  naive settle (steady)  ", naive);
