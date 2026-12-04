@@ -47,30 +47,29 @@ small storage diff.** Cost scales with compute; settlement scales with bytes cha
 
 | Example | What it does | SDK features |
 |---|---|---|
-| [`OnchainLife`](./src/examples/onchain-life/OnchainLife.sol) | Conway's Game of Life on a 64×64 board, fully on-chain. One generation costs 16.9M gas; two exceed a block. | packed-bitmap `STORE`, `LOG2` |
+| [`OnchainLife`](./src/examples/onchain-life/OnchainLife.sol) | Conway's Game of Life on a 64×64 board, fully on-chain. One generation costs 17.0M gas; two exceed a block. | packed-bitmap `STORE`, `LOG2` |
 | [`GuardedVault`](./src/examples/guarded-vault/GuardedVault.sol) | Vault that re-validates an expensive **global invariant** on every transition — proven off-chain *before* the state lands | mapping `STORE`, `LOG1`, invariant guard |
 | [`Quicksort`](./src/examples/algo/sort/Quicksort.sol) + [`SortedOracle`](./src/examples/sorted-oracle/SortedOracle.sol) | A `pure` sort that touches no storage at all, and the oracle that settles its result as six words. Ordered input drives it to O(N²) — 400 values exceed a block. | zero-op `pure` compute, 6× `STORE`, `LOG2`, commitment + calldata witness |
 
 ### Measured gas → [**full report: `docs/GAS-REPORT.md`**](./docs/GAS-REPORT.md)
 
-Settlement cost is anchored in a **real Sepolia transaction**: our GuardedVault settled for **300,944 gas**
-([`0x865bf3ab…`](https://eth-sepolia.blockscout.com/tx/0x865bf3ab1d23566bce98261c1096822fb9a7ff8a52fbd07da9b5e804ec17fb7c)),
-of which **224,827 is signature verification** — measured by tracing it, not estimated. That cost is
-fixed regardless of how much compute the operators did. See [`SECURITY.md`](./SECURITY.md).
-
-> That transaction settled under the earlier **BLS** SDK. The pinned SDK verifies one aggregate Schnorr
-> signature instead, which the SDK measures at ~17k gas cold at full participation, so the settlement
-> figures below are conservative upper bounds for the current SDK. The naive and apply-diff figures are
-> unaffected. See [`docs/GAS-REPORT.md`](./docs/GAS-REPORT.md#methodology--caveats).
+The quorum's signature check is anchored in **real Sepolia transactions**: OnchainLife settled through
+the live operator quorum
+([`0xc33248d1…`](https://eth-sepolia.blockscout.com/tx/0xc33248d13cb0581dd62ca2619605e055d01603d73704cd639b67d442519f71d5)),
+and the trace shows the aggregate-Schnorr check using **13,968 gas** — measured, not estimated, and the
+same in the board's first settlement. That cost is fixed regardless of how much compute the operators
+did. The settlement figures below are measured in CI: the real SDK `verifyAndUpdate`, run as its own
+transaction against storage that has already settled once, plus that traced check. See
+[`docs/GAS-REPORT.md`](./docs/GAS-REPORT.md#methodology--caveats) and [`SECURITY.md`](./SECURITY.md).
 
 **OnchainLife — the apply cost does not move as compute explodes:**
 
 | generations | naive on-chain | Gas Killer settlement | factor |
 |---|---|---|---|
-| 1 | 16.9M | ~407k | **41×** |
-| 2 | 33.6M (**> 30M block**) | ~407k | **83×** |
-| 8 | 134.1M | ~407k | **329×** |
-| 16 | 267.7M | ~407k | **658×** |
+| 1 | 17.0M | ~186k | **91×** |
+| 2 | 33.7M (**> 30M block**) | ~186k | **182×** |
+| 8 | 134.2M | ~186k | **722×** |
+| 16 | 267.8M | ~186k | **1,441×** |
 
 Settlement does not move at all across that range — the board is 16 words however much compute produced
 it. Naive grows without bound, Gas Killer is flat, so the factor **doubles every time the work doubles**.
@@ -79,9 +78,9 @@ it. Naive grows without bound, Gas Killer is flat, so the factor **doubles every
 
 | depositors | naive guard | Gas Killer settlement | factor |
 |---|---|---|---|
-| 1,000 | 4.7M | ~308k | 15.1× |
-| 3,000 | 14.0M | ~308k | 45.3× |
-| 8,000 | 37.2M (**> 30M block**) | ~308k | **121×** |
+| 1,000 | 4.7M | ~74k | 63× |
+| 3,000 | 14.0M | ~74k | 190× |
+| 8,000 | 37.2M (**> 30M block**) | ~74k | **505×** |
 
 **Quicksort + SortedOracle — the compute doesn't just shrink in the diff, it disappears from it:**
 
@@ -91,13 +90,9 @@ consumer's six-word commit:
 
 | observations | naive commit | Gas Killer settlement | factor |
 |---|---|---|---|
-| 250 | 1.5M | ~308k | 5× |
-| 1,000 | 6.4M | ~308k | 22× |
-| 5,000 | 36.1M (**> 30M block**) | ~308k | 122× |
-
-These factors match the sweep in [`docs/GAS-REPORT.md`](./docs/GAS-REPORT.md), which divides by the
-apply plus the 250k verification constant (~295k). Against the ~308k derived settlement they are about
-4% lower.
+| 250 | 1.5M | ~102k | 15× |
+| 1,000 | 6.4M | ~102k | 63× |
+| 5,000 | 36.1M (**> 30M block**) | ~102k | 354× |
 
 The sharper number is about *input order*, not size. `Quicksort` uses a last-element pivot, so an
 already-ascending array degrades to O(N²) — and a steadily rising price feed produces exactly that. At
@@ -105,11 +100,10 @@ N=400 the same commit costs **2.4M gas** in random order and **34.9M** in ascend
 fit in a block. The settlement is byte-identical either way. On-chain, the algorithm's worst case is a
 denial-of-service surface reachable with ordinary data; off-chain it is a scheduling detail.
 
-**Below ~30 observations, don't use Gas Killer for this** — the settlement floor dominates. (For
-GuardedVault the same crossover sits at ~66 depositors; the sort's is earlier because its naive side is
-superlinear.)
+**Below a couple of dozen observations, don't use Gas Killer for this** — the settlement floor
+dominates. (For GuardedVault the same crossover sits at ~15 depositors.)
 
-**Below ~66 depositors, don't use Gas Killer for this** — the ~300k settlement floor dominates and a plain
+**Below ~15 depositors, don't use Gas Killer for this** — the ~74k settlement floor dominates and a plain
 on-chain check is cheaper. Two further caveats stated up front: this settle conserves total shares, so the
 invariant is reducible to an `O(K)` check over the touched accounts (also cheaper), and GuardedVault
 therefore illustrates the *pattern* rather than proving this invariant needs it. See the report.

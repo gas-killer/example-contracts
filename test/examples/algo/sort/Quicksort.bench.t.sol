@@ -14,8 +14,10 @@ import {BenchmarkBase} from "../../../helpers/BenchmarkBase.sol";
 ///            produces no `STORE`, `LOG*` or `CALL` operation for a payload to carry. There is no
 ///            "apply cost" curve to plot here; the flat line is exactly zero at every N.
 ///
-///         Gas is measured with `gasleft()` deltas around the external call, matching the convention
-///         in the other benchmark suites.
+///         Gas is measured with `gasleft()` deltas around a view call. Unlike the other suites' state-
+///         changing calls it isn't run as a transaction of its own under `isolate` (the figures are the
+///         same with isolation on or off), so the bracket is the measure; its harness overhead is noise
+///         beside the sort's millions.
 contract QuicksortBench is QuicksortTestKit, BenchmarkBase {
     function setUp() public override {
         super.setUp();

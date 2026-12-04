@@ -98,7 +98,7 @@ These examples deliberately cover both:
 
 - **Cost-collapse (compute ≫ diff).** `OnchainLife` steps a 64×64 Game of Life board. One generation
   already costs ~17M gas on-chain and two exceed a 30M block, yet the resulting diff is at most 16
-  changed words — so the apply cost is **flat (~136k, or ~53k measured in-transaction) whether the
+  changed words — so the apply cost is **flat (~172k as a transaction of its own) whether the
   operator stepped 1 generation or 8**.
   This is where Gas Killer shines.
 
@@ -158,12 +158,14 @@ Treat the unbounded-computation framing as the *trust-only* regime above, not as
 
 - Apply-diff gas in the tests is measured against `MockSchnorrStakeRegistry`, which does **no**
   cryptography. Those numbers therefore **exclude** the fixed cost of real quorum verification.
-  Add `QUORUM_VERIFY_FIXED_GAS` (~250k, seeded from the analyzer's `TURETZKY_UPPER_GAS_LIMIT` when the
-  SDK verified BLS) for a production estimate. Aggregate Schnorr verification is far cheaper (~17k cold at
-  full participation, per the SDK), so this is a conservative ceiling. It is constant in N, so it does not
-  change the shape of any comparison.
-- Gas is measured with `gasleft()` deltas around the external call (deterministic), not the
-  `vm.startSnapshotGas` cheatcode, which returned unreliable numbers on the pinned Foundry nightly.
+  Add `QUORUM_VERIFY_FIXED_GAS` (16,568: the 13,968 the registry's aggregate-Schnorr check used in
+  traced Sepolia settlements, plus 2,600 for the cold call to it) for a production estimate. It is
+  constant in N, so it does not change the shape of any comparison. Each example's
+  `test_settlementGas_productionShaped` measures a whole settlement instead; see `docs/GAS-REPORT.md`.
+- Each measured call is its own transaction (`isolate`, declared in `foundry.toml`) and is read with
+  `vm.lastCallGas()`: base cost, calldata and execution, with storage priced cold. A `gasleft()` bracket
+  around the call would also count harness accounting outside it, and the `vm.startSnapshotGas` cheatcode
+  returned unreliable numbers on an earlier Foundry nightly.
 
 ## The live Sepolia deployment
 
