@@ -50,7 +50,7 @@ the board back and emits `GenerationStepped`.
 
 ### Why you'd never ship it
 
-**One** generation costs **17.0M gas**. **Two** costs **33.7M** — past a 30M mainnet block. The contract is
+**One** generation costs **16.9M gas**. **Two** costs **33.7M** — past a 30M mainnet block. The contract is
 literally unshippable beyond a single step. This is the autonomous-worlds problem in miniature: on-chain
 simulation is the thing everyone wants and nobody can afford.
 
@@ -63,17 +63,17 @@ generation counter plus one log. Compute explodes; the diff doesn't move. That g
 
 A one-generation settlement of the benchmark's board — a dense random seed, so all 16 words and the
 generation counter are rewritten — measures **185,808 gas**: the quorum's signature check (13,968), the
-transaction base and calldata, the SDK's digest and transition counter, and the diff's steady-state
-apply. (The 171,780 the sweep below quotes is a first apply to a never-settled board, which writes the
-generation word from zero; a live board overwrites it, so the apply inside this settlement costs less.)
+transaction base and calldata, the SDK's digest and transition counter, and the diff's own apply
+(154,476 as a transaction of its own). Both sides are measured in steady state: the board has already
+stepped once, so the generation word and the SDK's transition counter are overwrites, as on a live board.
 
 | Generations | Naive on-chain | Gas Killer settlement | Saving | Factor |
 |---:|---:|---:|---:|---:|
-| 1  | 16,959,869  | ~186,000 | 16.8M  | **91×** |
-| 2  | 33,730,574  | ~186,000 | 33.5M  | **182×** |
-| 4  | 67,257,322  | ~186,000 | 67.1M  | **362×** |
-| 8  | 134,200,093 | ~186,000 | 134.0M | **722×** |
-| 16 | 267,792,418 | ~186,000 | 267.6M | **1,441×** |
+| 1  | 16,891,248  | ~186,000 | 16.7M  | **91×** |
+| 2  | 33,657,967  | ~186,000 | 33.5M  | **181×** |
+| 4  | 67,167,715  | ~186,000 | 67.0M  | **362×** |
+| 8  | 134,077,440 | ~186,000 | 133.9M | **722×** |
+| 16 | 267,625,115 | ~186,000 | 267.4M | **1,440×** |
 
 The settlement column is the point: it **does not move at all** as compute grows 16×. The board is 16
 words whether the operator ran one generation or sixteen, so settling 16 generations costs the same as
@@ -261,9 +261,9 @@ And the same table for input order rather than size, at a fixed N=400:
 | ascending | 34,942,061 (**> 30M block**) | 70,104 |
 
 The two applies differ only in what calldata costs: the payloads are the same 1,376 bytes, but the
-ascending set's small values carry about 150 more zero bytes, which a transaction pays 4 gas for instead
-of 16. `test_inputOrderChangesComputeNotSettlement` takes that pricing out and finds the rest within a
-few hundred gas.
+ascending set's small values carry 151 more zero bytes, which a transaction pays 4 gas for instead of
+16: 151 × 12 = 1,812, exactly the gap between 71,916 and 70,104. `test_inputOrderChangesComputeNotSettlement`
+takes that pricing out and requires the rest to be equal to the unit.
 
 The apply column is the point. It does not move with N, and it does not move with how hard the sort
 was. `test_applyCostIsIdenticalAcrossN` pins the strong form of that claim: payloads built from a
@@ -378,7 +378,8 @@ Stated plainly, because the headline numbers depend on them.
    committed non-zero word. A benchmark that deployed its apply target inside the transaction it measured
    would take that discount. Under `isolate` the deploy is a transaction of its own, so every apply here
    is production-shaped; `test/ColdApplyMeasure.t.sol` pins it, requiring a target deployed in the test
-   and one deployed in `setUp` to apply at the same cost (171,780 for OnchainLife). The naive columns come
+   and one deployed in `setUp` to apply at the same cost (154,476 for OnchainLife, both one generation
+   in, so the generation word is an overwrite as on a live board). The naive columns come
    from `setUp`-seeded (cold) state.
 4. **Gas is each call's own transaction, read with `vm.lastCallGas()`.** A `gasleft()` bracket around the
    call would also count accounting outside it that grows with the test's own state: in the GuardedVault
@@ -393,8 +394,8 @@ Stated plainly, because the headline numbers depend on them.
    `setUp`, so its six words are overwrites, as a live oracle's are.
 6. **Apply figures differ only with calldata content.** Measured as transactions, two applies of payloads
    that differ in bytes but not length differ by the calldata pricing of those bytes (4 gas per zero
-   byte, 16 per non-zero) and nothing else to within a few hundred gas: the sweep tables show a 24-gas
-   spread across N, and with byte-identical payloads `test_applyCostIsIdenticalAcrossN` measures
+   byte, 16 per non-zero) and nothing else: the N=400 order pair differs by exactly its calldata
+   pricing, the sweep tables' 24-gas spread across N is the same effect, and with byte-identical payloads `test_applyCostIsIdenticalAcrossN` measures
    **71,928 gas each, identical to the unit**. Where this report quotes a flat apply cost, that test is
    the claim.
 7. **The above-block-limit rows need a simulation profile that is not the default.** Any figure here

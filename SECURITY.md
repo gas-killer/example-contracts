@@ -97,8 +97,8 @@ raw-gas saving.
 These examples deliberately cover both:
 
 - **Cost-collapse (compute ≫ diff).** `OnchainLife` steps a 64×64 Game of Life board. One generation
-  already costs ~17M gas on-chain and two exceed a 30M block, yet the resulting diff is at most 16
-  changed words — so the apply cost is **flat (~172k as a transaction of its own) whether the
+  already costs ~16.9M gas on-chain and two exceed a 30M block, yet the resulting diff is at most 16
+  changed words — so the apply cost is **flat (~154k as a transaction of its own, on a board already one generation in) whether the
   operator stepped 1 generation or 8**.
   This is where Gas Killer shines.
 

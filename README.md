@@ -47,7 +47,7 @@ small storage diff.** Cost scales with compute; settlement scales with bytes cha
 
 | Example | What it does | SDK features |
 |---|---|---|
-| [`OnchainLife`](./src/examples/onchain-life/OnchainLife.sol) | Conway's Game of Life on a 64×64 board, fully on-chain. One generation costs 17.0M gas; two exceed a block. | packed-bitmap `STORE`, `LOG2` |
+| [`OnchainLife`](./src/examples/onchain-life/OnchainLife.sol) | Conway's Game of Life on a 64×64 board, fully on-chain. One generation costs 16.9M gas; two exceed a block. | packed-bitmap `STORE`, `LOG2` |
 | [`GuardedVault`](./src/examples/guarded-vault/GuardedVault.sol) | Vault that re-validates an expensive **global invariant** on every transition — proven off-chain *before* the state lands | mapping `STORE`, `LOG1`, invariant guard |
 | [`Quicksort`](./src/examples/algo/sort/Quicksort.sol) + [`SortedOracle`](./src/examples/sorted-oracle/SortedOracle.sol) | A `pure` sort that touches no storage at all, and the oracle that settles its result as six words. Ordered input drives it to O(N²) — 400 values exceed a block. | zero-op `pure` compute, 6× `STORE`, `LOG2`, commitment + calldata witness |
 
@@ -66,10 +66,10 @@ transaction against storage that has already settled once, plus that traced chec
 
 | generations | naive on-chain | Gas Killer settlement | factor |
 |---|---|---|---|
-| 1 | 17.0M | ~186k | **91×** |
-| 2 | 33.7M (**> 30M block**) | ~186k | **182×** |
-| 8 | 134.2M | ~186k | **722×** |
-| 16 | 267.8M | ~186k | **1,441×** |
+| 1 | 16.9M | ~186k | **91×** |
+| 2 | 33.7M (**> 30M block**) | ~186k | **181×** |
+| 8 | 134.1M | ~186k | **722×** |
+| 16 | 267.6M | ~186k | **1,440×** |
 
 Settlement does not move at all across that range — the board is 16 words however much compute produced
 it. Naive grows without bound, Gas Killer is flat, so the factor **doubles every time the work doubles**.
