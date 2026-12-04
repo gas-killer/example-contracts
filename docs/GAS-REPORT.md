@@ -63,8 +63,9 @@ generation counter plus one log. Compute explodes; the diff doesn't move. That g
 
 A one-generation settlement of the benchmark's board — a dense random seed, so all 16 words and the
 generation counter are rewritten — measures **185,808 gas**: the quorum's signature check (13,968), the
-transaction base and calldata, the SDK's digest and transition counter, and the diff's own apply (171,780
-as a transaction of its own).
+transaction base and calldata, the SDK's digest and transition counter, and the diff's steady-state
+apply. (The 171,780 the sweep below quotes is a first apply to a never-settled board, which writes the
+generation word from zero; a live board overwrites it, so the apply inside this settlement costs less.)
 
 | Generations | Naive on-chain | Gas Killer settlement | Saving | Factor |
 |---:|---:|---:|---:|---:|
@@ -108,6 +109,10 @@ The guard is the cost. Re-checking the invariant runs **4,649 gas per depositor*
 | 3,000 | 13,953,794 |
 | 8,000 | **37,198,794** ← exceeds a 30M block |
 
+`checkInvariant` is a view function, and `isolate` doesn't run view calls as transactions of their own,
+so this column is the check alone, without the 21,000 base. The settle figures below, which run it, are
+whole transactions.
+
 So a real vault faces the usual miserable trade: check the invariant and blow the block, or skip it and
 hope. Most protocols skip it, then write an incident report.
 
@@ -140,16 +145,18 @@ Because the diff is always "two share slots + one log", the apply cost is **inde
 count** — 43,803 gas at 1,000, 2,000 and 3,000 depositors, identical to the unit — while the naive cost
 scales linearly:
 
-| Depositors | Naive guard | Gas Killer settlement | Factor |
+| Depositors | Naive guarded settle | Gas Killer settlement | Factor |
 |---:|---:|---:|---:|
-| 1,000 | 4,655,794 | ~73,600 | 63× |
-| 2,000 | 9,304,794 | ~73,600 | 126× |
-| 3,000 | 13,953,794 | ~73,600 | 190× |
-| 8,000 | 37,198,794 | ~73,600 | **505×** |
+| 1,000 | 4,715,663 | 73,637 | 64× |
+| 2,000 | 9,364,663 | 73,637 | 127× |
+| 3,000 | 14,013,663 | 73,637 | 190× |
+| 8,000 | 37,258,663 | 73,637 | **506×** |
 
-**Below ~15 depositors, do not use Gas Killer for this.** The ~74k settlement floor dominates, and a
-plain on-chain check is cheaper. The mechanism only starts to make sense above that crossover, and the
-advantage then grows linearly with N. We would rather you learn that here than after integrating.
+**Below 6 depositors, do not use Gas Killer for this.** The ~74k settlement floor dominates, and a
+plain on-chain check is cheaper: `test_crossover_smallN` measures a steady-state naive settle, as a
+whole transaction, at 63,510 for 3 depositors (the smallest vault the 50% cap admits for this settle),
+72,808 for 5 and 96,053 for 10, against the 73,637 settlement. The mechanism only starts to make sense
+above that crossover, and the advantage then grows linearly with N. We would rather you learn that here than after integrating.
 
 ### The baseline objection — stated before you raise it
 
@@ -277,9 +284,11 @@ because each of the six words takes the zero-to-non-zero `SSTORE` path once. Ste
 above.
 
 **Where the crossover is.** Against that ~102,000 floor, a plain on-chain commit is cheaper only for a
-handful of observations: an earlier measurement put N=25 at 289,702, already nearly 3× the settlement,
-so the crossover sits somewhere below 25. Above it the advantage grows superlinearly, because the naive
-side is superlinear and the settlement side is flat.
+handful of observations. `test_crossover_smallN` measures a steady-state naive commit (the oracle
+committed before, then one more observation arrived), as a whole transaction: 60,022 at 2
+observations, 71,217 at 5, 91,797 at 10 and 166,196 at 25. Interpolating, the crossover is at about 13.
+Above it the advantage grows superlinearly, because the naive side is superlinear and the settlement
+side is flat.
 
 ### The part that isn't about money
 
@@ -350,8 +359,11 @@ Stated plainly, because the headline numbers depend on them.
    `SchnorrStakeRegistry`'s `isValidSignature` sub-call used in two real Sepolia settlements of
    OnchainLife (`0xac6c5a3f…284e`, `0xc33248d1…71d5`), identical in both. It is for full participation;
    each non-signer adds to it. The test constant `QUORUM_VERIFY_FIXED_GAS` is that check plus the 2,600
-   a settling contract pays for its cold first call to the registry (16,568): the term to add to an
-   apply-only figure. The settlement figures don't add it; they measure the cold call along with the rest.
+   a settling contract pays for its cold first call to the registry (16,568). Added to an apply-only
+   figure it gives a **lower bound**, not an estimate: a settlement also pays the signature's calldata,
+   the SDK's digest, its transition-counter write and its latch, about 13k more for GuardedVault (60,371
+   against 73,637) and SortedOracle (88,496 against 102,161). The tests' logs label that sum "lower
+   bound"; the settlement figures quoted here are measured whole and don't use it.
 2. **The settlements quoted are measured locally; the verification term is from Sepolia.** Each
    example's `test_settlementGas_productionShaped` runs the real SDK `verifyAndUpdate` as its own
    transaction, with full-entropy signature bytes, against a target that has already settled once (so
@@ -372,7 +384,9 @@ Stated plainly, because the headline numbers depend on them.
    call would also count accounting outside it that grows with the test's own state: in the GuardedVault
    sweep it added about 4.7k gas per 1,000 depositors to an apply that is identical at every N. Because
    `isolate` is declared in `foundry.toml` rather than inherited (Forge 1.8 changed the default), forge
-   1.5.1 and 1.10.1 log identical figures, and CI runs the current release.
+   1.5.1 and 1.10.1 log identical figures. CI pins forge v1.10.1 all the same, because the suite
+   asserts exact gas equalities and this report quotes figures to the unit: a later release's metering
+   should move them in a PR that bumps the pin, not silently.
 5. **SortedOracle's naive column is cold; its apply column is steady-state.** Its observations are
    seeded in `setUp` — a prior transaction — so `commit` pays the 2,100-gas cold `SLOAD` per observation
    a live oracle pays. Each apply measurement uses its own target that was deployed *and* committed in

@@ -76,11 +76,11 @@ it. Naive grows without bound, Gas Killer is flat, so the factor **doubles every
 
 **GuardedVault — the O(N) invariant runs off-chain; the diff is always 2 slots + a log:**
 
-| depositors | naive guard | Gas Killer settlement | factor |
+| depositors | naive guarded settle | Gas Killer settlement | factor |
 |---|---|---|---|
-| 1,000 | 4.7M | ~74k | 63× |
+| 1,000 | 4.7M | ~74k | 64× |
 | 3,000 | 14.0M | ~74k | 190× |
-| 8,000 | 37.2M (**> 30M block**) | ~74k | **505×** |
+| 8,000 | 37.3M (**> 30M block**) | ~74k | **506×** |
 
 **Quicksort + SortedOracle — the compute doesn't just shrink in the diff, it disappears from it:**
 
@@ -100,11 +100,11 @@ N=400 the same commit costs **2.4M gas** in random order and **34.9M** in ascend
 fit in a block. The settlement is byte-identical either way. On-chain, the algorithm's worst case is a
 denial-of-service surface reachable with ordinary data; off-chain it is a scheduling detail.
 
-**Below a couple of dozen observations, don't use Gas Killer for this** — the settlement floor
-dominates. (For GuardedVault the same crossover sits at ~15 depositors.)
+**Below about 13 observations, don't use Gas Killer for this** — the ~102k settlement floor dominates
+(a steady-state naive commit measures 91,797 at 10 observations and 166,196 at 25).
 
-**Below ~15 depositors, don't use Gas Killer for this** — the ~74k settlement floor dominates and a plain
-on-chain check is cheaper. Two further caveats stated up front: this settle conserves total shares, so the
+**Below 6 depositors, don't use Gas Killer for this** — the ~74k settlement floor dominates and a plain
+on-chain check is cheaper (a steady-state naive settle measures 72,808 at 5 depositors). Two further caveats stated up front: this settle conserves total shares, so the
 invariant is reducible to an `O(K)` check over the touched accounts (also cheaper), and GuardedVault
 therefore illustrates the *pattern* rather than proving this invariant needs it. See the report.
 

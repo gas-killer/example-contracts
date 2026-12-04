@@ -159,8 +159,10 @@ Treat the unbounded-computation framing as the *trust-only* regime above, not as
 - Apply-diff gas in the tests is measured against `MockSchnorrStakeRegistry`, which does **no**
   cryptography. Those numbers therefore **exclude** the fixed cost of real quorum verification.
   Add `QUORUM_VERIFY_FIXED_GAS` (16,568: the 13,968 the registry's aggregate-Schnorr check used in
-  traced Sepolia settlements, plus 2,600 for the cold call to it) for a production estimate. It is
-  constant in N, so it does not change the shape of any comparison. Each example's
+  traced Sepolia settlements, plus 2,600 for the cold call to it) for a **lower bound** on a settlement:
+  a settlement also pays the signature's calldata and the SDK's digest, transition counter and latch,
+  about 13k more in the examples measured. It is constant in N, so it does not change the shape of any
+  comparison. Each example's
   `test_settlementGas_productionShaped` measures a whole settlement instead; see `docs/GAS-REPORT.md`.
 - Each measured call is its own transaction (`isolate`, declared in `foundry.toml`) and is read with
   `vm.lastCallGas()`: base cost, calldata and execution, with storage priced cold. A `gasleft()` bracket
