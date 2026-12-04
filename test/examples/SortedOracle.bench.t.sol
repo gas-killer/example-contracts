@@ -117,7 +117,8 @@ contract SortedOracleBench is SortedOracleTestKit {
             // The whole point: apply cost does not grow with the compute that produced the diff.
             // Identical payloads apply for an identical cost to the gas — proven exactly by
             // `test_applyCostIsIdenticalAcrossN`. The few tens of gas of spread across this sweep are
-            // harness noise from per-call memory allocation, not growth with N.
+            // calldata pricing: each N's payload has the same length but a different count of zero
+            // bytes, which a transaction pays 4 gas for instead of 16. It is not growth with N.
             assertApproxEqAbs(applied, firstApply, 200, "apply-diff must stay flat across N");
             assertLt(production, naive, "Gas Killer must be cheaper than committing on-chain");
         }
@@ -146,15 +147,11 @@ contract SortedOracleBench is SortedOracleTestKit {
         // measured call pays its calldata as a transaction would: 4 gas per zero byte, 16 per
         // non-zero. The ascending set's small values carry ~150 more zero bytes than the random
         // set's hashes, about 1.8k gas cheaper. That is pricing of the result, not of the sort, so
-        // it is taken out before comparing. What remains differs by a couple of hundred gas: each
-        // external call allocates fresh memory to encode its calldata, in whichever direction the
-        // allocator happens to fall. The exact claim — identical payloads costing an identical
-        // number of gas — is pinned in `test_applyCostIsIdenticalAcrossN`, where both payloads are
-        // built up front and the two measurements agree to the unit.
-        assertApproxEqAbs(
+        // it is taken out before comparing, and what remains is equal to the unit. `_calldataGas`
+        // assumes the pricing of the `evm_version` foundry.toml pins (cancun).
+        assertEq(
             applyAscending - _calldataGas(diffAscending),
             applyRandom - _calldataGas(diffRandom),
-            500,
             "settlement must not depend on the sort's difficulty"
         );
         assertGt(naiveAscending, MAINNET_BLOCK_GAS, "ascending input at N=400 must exceed a 30M block");

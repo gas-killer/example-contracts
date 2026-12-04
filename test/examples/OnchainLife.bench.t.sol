@@ -28,21 +28,30 @@ contract OnchainLifeBench is LifeTestKit {
         used = vm.lastCallGas().gasTotalUsed;
     }
 
+    /// @dev A naive board and an apply target, both already one generation in, as a live board is.
+    ///      A board that has never stepped writes its generation word (and the SDK's transition
+    ///      counter) from zero on its first step or apply; every later one overwrites them. Measuring
+    ///      from here prices both sides in steady state.
+    function _liveBoards(uint256[16] memory seed) internal returns (OnchainLife a, OnchainLifeExposed e) {
+        a = new OnchainLife(avs, address(registry), seed);
+        a.step(1);
+        e = new OnchainLifeExposed(avs, address(registry), seed);
+        e.applyDiff(_buildLifeDiff(a));
+    }
+
     /// @notice Naive cost scales with generations; apply-diff stays bounded and far cheaper.
     function test_costCollapse_applyDiffBoundedVsNaiveGrowing() public {
         uint256[16] memory seed = _randomSeed(42);
 
-        OnchainLife a1 = new OnchainLife(avs, address(registry), seed);
+        (OnchainLife a1, OnchainLifeExposed e1) = _liveBoards(seed);
         uint256 naive1 = _gasOfStep(a1, 1);
 
-        OnchainLife a8 = new OnchainLife(avs, address(registry), seed);
+        (OnchainLife a8, OnchainLifeExposed e8) = _liveBoards(seed);
         uint256 naive8 = _gasOfStep(a8, 8);
 
         bytes memory diff1 = _buildLifeDiff(a1);
         bytes memory diff8 = _buildLifeDiff(a8);
 
-        OnchainLifeExposed e1 = new OnchainLifeExposed(avs, address(registry), seed);
-        OnchainLifeExposed e8 = new OnchainLifeExposed(avs, address(registry), seed);
         uint256 apply1 = _gasOfApply(e1, diff1);
         uint256 apply8 = _gasOfApply(e8, diff8);
 
@@ -73,10 +82,8 @@ contract OnchainLifeBench is LifeTestKit {
         uint256 firstApply;
 
         for (uint256 i = 0; i < gens.length; i++) {
-            OnchainLife a = new OnchainLife(avs, address(registry), seed);
+            (OnchainLife a, OnchainLifeExposed e) = _liveBoards(seed);
             uint256 naive = _gasOfStep(a, gens[i]);
-
-            OnchainLifeExposed e = new OnchainLifeExposed(avs, address(registry), seed);
             uint256 applied = _gasOfApply(e, _buildLifeDiff(a));
             uint256 prod = applied + QUORUM_VERIFY_FIXED_GAS;
 
@@ -97,7 +104,7 @@ contract OnchainLifeBench is LifeTestKit {
     ///         is unshippable as written, yet trivial to drive via Gas Killer.
     function test_naive_exceedsMainnetBlockGas() public {
         uint256[16] memory seed = _randomSeed(42);
-        OnchainLife a = new OnchainLife(avs, address(registry), seed);
+        (OnchainLife a,) = _liveBoards(seed);
         uint256 naive = _gasOfStep(a, 2);
         emit log_named_uint("naive step(2) gas", naive);
         emit log_named_uint("mainnet block gas", MAINNET_BLOCK_GAS);

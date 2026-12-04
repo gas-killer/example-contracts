@@ -13,7 +13,7 @@ import {StateUpdateType} from "gas-killer-sdk/StateChangeHandlerLib.sol";
 ///         transaction. The benchmark proves it crosses a 30M mainnet block at a few thousand
 ///         depositors — so you simply cannot re-validate global safety on-chain at scale. With Gas
 ///         Killer the operator runs it off-chain and only the tiny O(K) share diff lands, collapsing
-///         a 2-account settle from tens of millions of gas to a few thousand.
+///         a 2-account settle from tens of millions of gas to a ~74k settlement.
 ///
 /// @dev Vaults are seeded with `vm.store` in `setUp()` (a separate, committed transaction) so the
 ///      measured invariant/settle calls hit cold slots — realistic costs. The measured ~4.6k gas per
@@ -117,7 +117,7 @@ contract GuardedVaultBench is VaultTestKit {
     }
 
     /// @notice A tiny 2-account settle: naive (which re-runs the O(N) guard) is gas-explosive, while
-    ///         the Gas Killer apply-diff (2 share writes + a log) is a few thousand gas — the operator
+    ///         the Gas Killer apply-diff (2 share writes + a log) is ~44k gas as a transaction — the operator
     ///         paid the invariant cost off-chain.
     function test_costCollapse_guardOffloaded() public {
         address[] memory users = new address[](2);
@@ -143,7 +143,7 @@ contract GuardedVaultBench is VaultTestKit {
         emit log_named_uint("apply + QUORUM_VERIFY (lower bound)", applyGas + QUORUM_VERIFY_FIXED_GAS);
 
         assertGt(naive, MAINNET_BLOCK_GAS, "naive guarded settle exceeds a 30M block at 8000 depositors");
-        assertLt(applyGas, 200_000, "apply-diff is a few thousand gas regardless of depositor count");
+        assertLt(applyGas, 200_000, "apply-diff is ~44k gas regardless of depositor count");
         assertLt(applyGas, naive / 100, "Gas Killer collapses the guard cost by >100x");
     }
 
