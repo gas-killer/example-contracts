@@ -48,9 +48,8 @@ contract GuardedVaultBench is VaultTestKit {
     }
 
     function _gasOfCheck(GuardedVaultExposed v) internal returns (uint256 used) {
-        uint256 g0 = gasleft();
         v.checkInvariant();
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     /// @notice The O(N) invariant grows linearly with depositors and crosses a 30M mainnet block.
@@ -93,16 +92,12 @@ contract GuardedVaultBench is VaultTestKit {
 
             GuardedVaultExposed naiveVault = _newVault();
             _seedViaStore(naiveVault, n, 1000);
-            uint256 g0 = gasleft();
             naiveVault.settle(users, deltas);
-            uint256 naive = g0 - gasleft();
+            uint256 naive = vm.lastCallGas().gasTotalUsed;
 
             GuardedVaultExposed applyVault = _newVault();
             _seedViaStore(applyVault, n, 1000);
             bytes memory diff = _buildSettleDiff(naiveVault, users);
-            // The call's own gas, not a gasleft() bracket around it: under `isolate` the bracket
-            // also picks up per-call accounting outside the call that grows with this harness's
-            // state (about 4.7k more per 1,000 depositors, while the call itself is identical).
             applyVault.applyDiff(diff);
             uint256 applied = vm.lastCallGas().gasTotalUsed;
             uint256 prod = applied + QUORUM_VERIFY_FIXED_GAS;
@@ -133,17 +128,15 @@ contract GuardedVaultBench is VaultTestKit {
         deltas[1] = 200;
 
         // Naive guarded settle on the big vault: dominated by the O(N) invariant re-check.
-        uint256 g0 = gasleft();
         bigVault.settle(users, deltas);
-        uint256 naive = g0 - gasleft();
+        uint256 naive = vm.lastCallGas().gasTotalUsed;
 
         // Gas Killer apply-diff: just the two changed share slots + a Settled log.
         bytes memory diff = _buildSettleDiff(bigVault, users); // bigVault already at post-settle state
         GuardedVaultExposed fresh = _newVault();
         _seedViaStore(fresh, BIG_N, 1000);
-        uint256 g1 = gasleft();
         fresh.applyDiff(diff);
-        uint256 applyGas = g1 - gasleft();
+        uint256 applyGas = vm.lastCallGas().gasTotalUsed;
 
         emit log_named_uint("naive guarded settle gas    ", naive);
         emit log_named_uint("apply diff gas              ", applyGas);

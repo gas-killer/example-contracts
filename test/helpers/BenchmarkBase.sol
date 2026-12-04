@@ -9,21 +9,27 @@ import {MockSchnorrStakeRegistry} from "../mocks/MockSchnorrStakeRegistry.sol";
 /// @notice Shared base for the example tests/benchmarks. Centralizes the (fiddly) `verifyAndUpdate`
 ///         plumbing so every call site gets it right, and pins down the honest gas-accounting
 ///         conventions used across the suite.
+///
+///         Measurement: foundry.toml declares `isolate`, so every top-level call a test makes runs as
+///         its own transaction, and `vm.lastCallGas().gasTotalUsed` reads what that transaction used:
+///         the 21,000 base, calldata and execution, with storage priced cold as a real transaction
+///         prices it. A `gasleft()` bracket around the call would also count accounting outside the
+///         call that grows with the harness's own state, so the benchmarks don't use one.
 abstract contract BenchmarkBase is Test {
     /// @notice The real Ethereum mainnet block gas limit we measure naive computations against.
     /// @dev Deliberately separate from Foundry's (much larger) configured `block_gas_limit`, which
     ///      only exists so a naive function can *execute* inside a test long enough to be measured.
     uint256 internal constant MAINNET_BLOCK_GAS = 30_000_000;
 
-    /// @notice Documented, **N-independent** fixed overhead of a real Gas Killer submission.
-    /// @dev Seeded from the analyzer's `TURETZKY_UPPER_GAS_LIMIT` (the ~250k floor for executing a
-    ///      Gas Killer tx, including quorum verification). The MockSchnorrStakeRegistry used in these
-    ///      tests does NO crypto, so apply-diff gas measured here EXCLUDES this cost — add it back when
+    /// @notice What verifying the quorum's signature adds to a real settlement: N-independent.
+    /// @dev Taken from traced Sepolia settlements of OnchainLife under the aggregate-Schnorr SDK
+    ///      (0xac6c5a3f…284e and 0xc33248d1…71d5; see docs/GAS-REPORT.md): the registry's
+    ///      signature check used 13,968 gas in both, and the settling contract's first call to the
+    ///      registry pays 2,600 for cold account access. The MockSchnorrStakeRegistry these tests use
+    ///      does NO crypto, so apply-diff gas measured here EXCLUDES this cost — add it back when
     ///      quoting a production figure. It is constant in N, so it does not change the shape of the
-    ///      "flat apply-diff vs. super-linear naive" comparison. It is a conservative ceiling: it was
-    ///      sized for BLS verification, and the SDK measures aggregate Schnorr verification at ~17k
-    ///      cold at full participation.
-    uint256 internal constant QUORUM_VERIFY_FIXED_GAS = 250_000;
+    ///      "flat apply-diff vs. super-linear naive" comparison.
+    uint256 internal constant QUORUM_VERIFY_FIXED_GAS = 13_968 + 2_600;
 
     /// @notice A placeholder aggregate Schnorr signature with no non-signers; the mock ignores it.
     function _placeholderSignature() internal pure returns (uint256 s, address rAddr, address[] memory nonSigners) {

@@ -10,22 +10,20 @@ import {OnchainLifeExposed} from "../exposed/OnchainLifeExposed.sol";
 ///         Gas Killer apply-diff cost is bounded by a small constant (always <=16 board words + the
 ///         generation word + one LOG2) regardless of how many generations were computed off-chain.
 ///
-///         Gas is measured with `gasleft()` deltas around the external call — deterministic and easy
-///         to reason about. Apply-diff numbers EXCLUDE the fixed QUORUM_VERIFY_FIXED_GAS (~250k) a
-///         production submission adds; that overhead is constant in N, so the shape is unchanged.
+///         Each call is measured as its own transaction (see BenchmarkBase). Apply-diff numbers
+///         EXCLUDE the QUORUM_VERIFY_FIXED_GAS a production submission adds; that overhead is constant
+///         in N, so the shape is unchanged.
 contract OnchainLifeBench is LifeTestKit {
     uint256 internal constant APPLY_DIFF_CEILING = 600_000; // generous bound on 16 STOREs + gen + log
 
     function _gasOfStep(OnchainLife c, uint32 gens) internal returns (uint256 used) {
-        uint256 g0 = gasleft();
         c.step(gens);
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     function _gasOfApply(OnchainLifeExposed c, bytes memory diff) internal returns (uint256 used) {
-        uint256 g0 = gasleft();
         c.applyDiff(diff);
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     /// @notice Naive cost scales with generations; apply-diff stays bounded and far cheaper.

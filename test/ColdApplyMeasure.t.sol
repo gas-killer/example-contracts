@@ -41,14 +41,12 @@ contract ColdApplyMeasureTest is LifeTestKit {
 
         // (A) target created in THIS transaction — what the .bench suites measure.
         OnchainLifeExposed inTx = _coldTarget();
-        uint256 g0 = gasleft();
         inTx.applyDiff(diff);
-        uint256 warmish = g0 - gasleft();
+        uint256 warmish = vm.lastCallGas().gasTotalUsed;
 
         // (B) target created in setUp (prior tx) — production-shaped.
-        uint256 g1 = gasleft();
         target.applyDiff(diff);
-        uint256 cold = g1 - gasleft();
+        uint256 cold = vm.lastCallGas().gasTotalUsed;
 
         emit log_named_uint("apply, target deployed in-tx (bench figure)", warmish);
         emit log_named_uint("apply, target deployed in a prior tx (production)", cold);

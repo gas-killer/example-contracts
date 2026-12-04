@@ -23,9 +23,9 @@ import {DiffApplier} from "../exposed/DiffApplier.sol";
 ///            5,000), which would fake a "flat" curve that is really just a warmth artifact. Each
 ///            target here is committed in a prior transaction and then used exactly once.
 ///
-///         Gas is measured with `gasleft()` deltas around the external call. Apply-diff numbers
-///         EXCLUDE the fixed QUORUM_VERIFY_FIXED_GAS (~250k) a production submission adds; that overhead
-///         is constant in N, so the shape is unchanged.
+///         Each call is measured as its own transaction (see BenchmarkBase). Apply-diff numbers
+///         EXCLUDE the QUORUM_VERIFY_FIXED_GAS a production submission adds; that overhead is constant
+///         in N, so the shape is unchanged.
 contract SortedOracleBench is SortedOracleTestKit {
     /// @notice Oracles seeded in `setUp` so their observations are cold when a commit reads them.
     SortedOracle[4] internal sweepOracles;
@@ -74,9 +74,8 @@ contract SortedOracleBench is SortedOracleTestKit {
     }
 
     function _gasOfCommit(SortedOracle o) internal returns (uint256 used) {
-        uint256 g0 = gasleft();
         o.commit();
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     /// @dev The calldata cost a transaction pays to call `applyDiff(diff)`: 4 gas per zero byte and
@@ -90,9 +89,8 @@ contract SortedOracleBench is SortedOracleTestKit {
 
     function _gasOfApply(bytes memory diff) internal returns (uint256 used) {
         SortedOracleExposed t = _nextTarget();
-        uint256 g0 = gasleft();
         t.applyDiff(diff);
-        used = g0 - gasleft();
+        used = vm.lastCallGas().gasTotalUsed;
     }
 
     /// @notice The headline curve: sweep the observation count and show the naive commit climbing
@@ -186,9 +184,8 @@ contract SortedOracleBench is SortedOracleTestKit {
         bytes memory diff = _buildOracleDiff(source);
 
         SortedOracleExposed fresh = new SortedOracleExposed(avs, address(registry));
-        uint256 g0 = gasleft();
         fresh.applyDiff(diff);
-        uint256 firstEver = g0 - gasleft();
+        uint256 firstEver = vm.lastCallGas().gasTotalUsed;
 
         uint256 steadyState = _gasOfApply(diff);
 
