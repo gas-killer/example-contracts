@@ -78,6 +78,12 @@ contract SortedOracleBench is SortedOracleTestKit {
         used = g0 - gasleft();
     }
 
+    function _zeros(bytes memory b) internal pure returns (uint256 z) {
+        for (uint256 i = 0; i < b.length; i++) {
+            if (b[i] == 0) z++;
+        }
+    }
+
     function _gasOfApply(bytes memory diff) internal returns (uint256 used) {
         SortedOracleExposed t = _nextTarget();
         uint256 g0 = gasleft();
@@ -122,6 +128,10 @@ contract SortedOracleBench is SortedOracleTestKit {
         bytes memory diffRandom = _buildOracleDiff(randomAt400);
         bytes memory diffAscending = _buildOracleDiff(ascendingAt400);
 
+        emit log_named_uint("WIP zero bytes random   ", _zeros(diffRandom));
+        emit log_named_uint("WIP zero bytes ascending", _zeros(diffAscending));
+        emit log_named_uint("WIP len random   ", diffRandom.length);
+        emit log_named_uint("WIP len ascending", diffAscending.length);
         uint256 applyRandom = _gasOfApply(diffRandom);
         uint256 applyAscending = _gasOfApply(diffAscending);
 
