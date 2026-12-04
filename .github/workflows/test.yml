@@ -11,8 +11,12 @@ env:
 
 jobs:
   check:
-    name: Foundry build & test
+    name: Foundry build & test (${{ matrix.forge }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        forge: [v1.5.1, stable]
     steps:
       - name: Checkout (with submodules)
         uses: actions/checkout@v4
@@ -26,7 +30,7 @@ jobs:
           # The gas benchmarks measure with gasleft() around a call, and later releases account
           # for that call differently (~28k higher, one read cold instead of warm), breaking their
           # bounds. Pinned until the benchmarks budget per accounting mode.
-          version: v1.5.1
+          version: ${{ matrix.forge }}
 
       - name: Show forge version
         run: forge --version
