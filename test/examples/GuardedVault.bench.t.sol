@@ -99,14 +99,12 @@ contract GuardedVaultBench is VaultTestKit {
 
             GuardedVaultExposed applyVault = _newVault();
             _seedViaStore(applyVault, n, 1000);
-            // Encode the call before the bracket and make it low-level: this loop's own memory grows
-            // with N, and encoding inside the bracket would charge that growth's quadratic expansion
-            // cost to the apply.
-            bytes memory call = abi.encodeCall(applyVault.applyDiff, (_buildSettleDiff(naiveVault, users)));
-            uint256 g1 = gasleft();
-            (bool ok,) = address(applyVault).call(call);
-            uint256 applied = g1 - gasleft();
-            assertTrue(ok, "applyDiff reverted");
+            bytes memory diff = _buildSettleDiff(naiveVault, users);
+            // The call's own gas, not a gasleft() bracket around it: under `isolate` the bracket
+            // also picks up per-call accounting outside the call that grows with this harness's
+            // state (about 4.7k more per 1,000 depositors, while the call itself is identical).
+            applyVault.applyDiff(diff);
+            uint256 applied = vm.lastCallGas().gasTotalUsed;
             uint256 prod = applied + QUORUM_VERIFY_FIXED_GAS;
 
             emit log_named_uint("depositors               ", n);
@@ -116,10 +114,9 @@ contract GuardedVaultBench is VaultTestKit {
             emit log_named_uint("  savings factor (naive/prod)", naive / prod);
 
             if (i == 0) firstApply = applied;
-            // The diff is structurally the same at every N — two share slots + one log — so the apply
-            // cost must not move with the depositor count. Measured as above it agrees to within a
-            // few gas; the tolerance only absorbs return-data handling, not growth.
-            assertApproxEqAbs(applied, firstApply, 100, "apply-diff must stay flat regardless of depositor count");
+            // The diff is the same at every N — two share slots + one log — so applying it must cost
+            // exactly the same whatever the depositor count.
+            assertEq(applied, firstApply, "apply-diff must not change with the depositor count");
             assertLt(applied, naive / 20, "apply-diff must stay far below the naive guarded settle");
         }
     }
