@@ -12,8 +12,9 @@ import {CheckFreeRegistry} from "../mocks/CheckFreeRegistry.sol";
 ///         generation word + one LOG2) regardless of how many generations were computed off-chain.
 ///
 ///         Each call is measured as its own transaction (see BenchmarkBase). Apply-diff numbers
-///         EXCLUDE the QUORUM_VERIFY_FIXED_GAS a production submission adds; that overhead is constant
-///         in N, so the shape is unchanged.
+///         exclude the rest of a settlement, which is constant in N, so the shape is unchanged.
+///         "apply + verify" adds only the signature check (`QUORUM_VERIFY_FIXED_GAS`) and is a lower
+///         bound; `test_settlementGas_productionShaped` measures a whole settlement.
 contract OnchainLifeBench is LifeTestKit {
     uint256 internal constant APPLY_DIFF_CEILING = 600_000; // generous bound on 16 STOREs + gen + log
 
@@ -49,7 +50,7 @@ contract OnchainLifeBench is LifeTestKit {
         emit log_named_uint("naive step(8) gas         ", naive8);
         emit log_named_uint("apply diff(1 gen) gas     ", apply1);
         emit log_named_uint("apply diff(8 gens) gas    ", apply8);
-        emit log_named_uint("apply(8) + QUORUM_VERIFY (prod)", apply8 + QUORUM_VERIFY_FIXED_GAS);
+        emit log_named_uint("apply(8) + QUORUM_VERIFY (lower bound)", apply8 + QUORUM_VERIFY_FIXED_GAS);
 
         // Naive grows ~linearly with generations.
         assertGt(naive8, naive1 * 6, "naive cost should scale with generations");
@@ -82,8 +83,8 @@ contract OnchainLifeBench is LifeTestKit {
             emit log_named_uint("generations              ", gens[i]);
             emit log_named_uint("  naive gas              ", naive);
             emit log_named_uint("  apply-diff gas         ", applied);
-            emit log_named_uint("  apply + verify (prod est) ", prod);
-            emit log_named_uint("  savings factor (naive/prod)", naive / prod);
+            emit log_named_uint("  apply + verify (lower bound)", prod);
+            emit log_named_uint("  factor (naive / lower bound)", naive / prod);
 
             if (i == 0) firstApply = applied;
             // The whole point: apply cost does not grow with the compute that produced the diff.

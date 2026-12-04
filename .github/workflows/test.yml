@@ -23,9 +23,11 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          # Not pinned: foundry.toml declares `isolate`, so the gas benchmarks measure the same on
-          # every release rather than inheriting a default that changed in 1.8.
-          version: stable
+          # Pinned to the release the documented gas figures were taken on. foundry.toml declares
+          # `isolate`, so the benchmarks no longer depend on a default that changed in 1.8, but they
+          # assert exact gas equalities and docs/GAS-REPORT.md quotes figures to the unit: a newer
+          # Forge's metering should move them on purpose, in a PR that bumps this pin.
+          version: v1.10.1
 
       - name: Show forge version
         run: forge --version

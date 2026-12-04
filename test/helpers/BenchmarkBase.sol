@@ -30,10 +30,11 @@ abstract contract BenchmarkBase is Test {
     /// @notice What verifying the quorum's signature adds to a real settlement: N-independent.
     /// @dev The registry's check plus the 2,600 the settling contract pays for its cold first call to
     ///      the registry. The MockSchnorrStakeRegistry these tests use does NO crypto, so apply-diff gas
-    ///      measured here EXCLUDES this cost — add it back when quoting a production figure. It is
-    ///      constant in N, so it does not change the shape of the "flat apply-diff vs. super-linear
-    ///      naive" comparison. `_settlementGas` measures the rest of a settlement rather than adding
-    ///      this to an apply.
+    ///      measured here excludes this cost. Apply + this is a LOWER BOUND on a settlement, not an
+    ///      estimate of one: a settlement also pays the signature's calldata, the SDK's digest, its
+    ///      transition-counter write and its latch (about 13k more in GuardedVault and SortedOracle). Quote
+    ///      `_settlementGas` for a settlement. Constant in N, so it does not change the shape of the
+    ///      "flat apply-diff vs. super-linear naive" comparison.
     uint256 internal constant QUORUM_VERIFY_FIXED_GAS = SCHNORR_CHECK_GAS + 2_600;
 
     /// @notice A placeholder aggregate Schnorr signature with no non-signers; the mock ignores it.
@@ -59,8 +60,7 @@ abstract contract BenchmarkBase is Test {
     }
 
     /// @notice Apply `storageUpdates` to `c` through the full `verifyAndUpdate` path (mock registry).
-    /// @dev Use this when you just want the diff applied; wrap the inner call yourself with
-    ///      `vm.startSnapshotGas`/`vm.stopSnapshotGas` when you specifically want to meter it.
+    /// @dev Use this when you just want the diff applied; to meter a settlement use `_settlementGas`.
     function _verify(GasKillerSDK c, bytes memory storageUpdates, bytes4 targetFunction) internal {
         (uint32 referenceBlockNumber, uint256 transitionIndex) = _prepVerify(c);
         (uint256 s, address rAddr, address[] memory nonSigners) = _placeholderSignature();

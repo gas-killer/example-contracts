@@ -27,8 +27,9 @@ contract ColdApplyMeasureTest is LifeTestKit {
         diff = _buildLifeDiff(computed);
     }
 
-    /// @dev The apply target must be constructed in a DIFFERENT transaction than the measurement.
-    ///      `setUp` is exactly that, so anything created here has committed, non-zero storage.
+    /// @dev A target deployed from the test body. Under `isolate` the deploy is its own transaction,
+    ///      so its storage is committed before the apply runs; the test pins that this matches a
+    ///      target deployed in `setUp`. Calling this from `setUp` instead would test nothing.
     function _coldTarget() internal returns (OnchainLifeExposed t) {
         uint256[16] memory seed = _randomSeed(42);
         t = new OnchainLifeExposed(avs, address(registry), seed);
@@ -38,7 +39,7 @@ contract ColdApplyMeasureTest is LifeTestKit {
     function test_applyGas_inTxVsProductionShaped() public {
         bytes memory diff = setUpCold(1);
 
-        // (A) target created in the test — what the .bench suites measure.
+        // (A) target created in the test body, as several .bench measurements create theirs.
         OnchainLifeExposed inTestTarget = _coldTarget();
         inTestTarget.applyDiff(diff);
         uint256 inTest = vm.lastCallGas().gasTotalUsed;
@@ -49,7 +50,7 @@ contract ColdApplyMeasureTest is LifeTestKit {
 
         emit log_named_uint("apply, target deployed in the test", inTest);
         emit log_named_uint("apply, target deployed in setUp (production)", cold);
-        emit log_named_uint("production + QUORUM_VERIFY estimate", cold + QUORUM_VERIFY_FIXED_GAS);
+        emit log_named_uint("production + QUORUM_VERIFY (lower bound)", cold + QUORUM_VERIFY_FIXED_GAS);
 
         // Under `isolate` (foundry.toml) the deploy is its own transaction too, so its storage is
         // committed before the apply and the discount is gone. If this fails, isolation is off and
