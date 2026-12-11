@@ -169,10 +169,11 @@ Treat the unbounded-computation framing as the *trust-only* regime above, not as
   around the call would also count harness accounting outside it, and the `vm.startSnapshotGas` cheatcode
   returned unreliable numbers on an earlier Foundry nightly.
 
-## The live Sepolia deployment
+## The Sepolia deployment (shut down)
 
-A real Gas Killer AVS stack exists on Sepolia, with operators registered against a
-`SchnorrStakeRegistry`. It is **ephemeral test infrastructure** that is redeployed over time — a
+A Gas Killer AVS stack ran on Sepolia, with operators registered against a `SchnorrStakeRegistry`,
+until the hosted testnet was shut down on 2026-12-11. Its contracts remain on chain, but no operators
+sign. It was **ephemeral test infrastructure** that was redeployed over time — a
 redeployment provisions a new registry, and targets wired to the old one (including anything wired to
 an earlier BLS-era `BLSSignatureChecker`) cannot settle — **not a hosted service with operators signing
 on demand**.
