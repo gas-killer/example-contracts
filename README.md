@@ -184,11 +184,14 @@ them against a running AVS, and drives tasks through the router: the analyzer pr
 operator quorum signs it, and `verifyAndUpdate` lands it on chain. That manifest names `OnchainLife`
 and `GuardedVault`; `SortedOracle` is not in it yet.
 
-## Live on Sepolia testnet
+## Sepolia testnet (shut down)
 
-A real Gas Killer AVS stack is deployed on **Sepolia (chain 11155111)**.
+A Gas Killer AVS stack ran on **Sepolia (chain 11155111)** until **2026-12-11**, when the service went
+dormant and the hosted testnet was shut down. Its contracts are still on chain, but no operators sign
+and no router serves tasks, so a target wired to them can't settle today. To run the examples end to
+end, run your own AVS with the service repo's harness (below).
 
-**The addresses live in [Configuration](https://gaskiller.xyz/docs/solidity/configuration).** They
+**The last published addresses are in [Configuration](https://gaskiller.xyz/docs/solidity/configuration).** They
 belong to a particular AVS deployment rather than to this repo, and a target wired to a superseded
 `SchnorrStakeRegistry` produces payloads that cannot settle — so they are maintained in one place, with a
 `cast call` recipe there for checking a value is still current. Export them before running anything below:
@@ -219,20 +222,16 @@ To deploy an example wired to the real registry:
 forge script script/DeployGuardedVault.s.sol --rpc-url $SEPOLIA_RPC_URL --private-key $PK --broadcast
 ```
 
-### Driving it via the hosted aggregator
+### The hosted aggregator (retired)
 
-A hosted operator service at `https://testnet.gaskiller.xyz` runs the whole pipeline for a deployed
-consumer: simulate the call, compute the diff, and have the operator quorum sign it. It returns a
-ready-to-sign `verifyAndUpdate` transaction, which **you** submit.
+The hosted operator service at `https://testnet.gaskiller.xyz` was shut down with the testnet on
+2026-12-11. The flow it served (submit a task, poll it, then submit the returned `verifyAndUpdate`
+transaction yourself) is unchanged when you run the service repo's router yourself.
+[Quickstart](https://gaskiller.xyz/docs/quickstart) and the
+[API Reference](https://gaskiller.xyz/docs/api/tasks/submitTask) still describe it.
 
 These examples pin solidity-sdk v0.2.0, whose `verifyAndUpdate` takes seven arguments and rebuilds the
-digest itself. A consumer deployed from them needs an aggregator on v0.2.0 too: one still on v0.1.0
-returns the older eight-argument call, which the new contracts don't have.
-
-**The API contract is in the docs** — [Quickstart](https://gaskiller.xyz/docs/quickstart) for the
-submit/poll/settle flow, and the [API Reference](https://gaskiller.xyz/docs/api/tasks/submitTask) for
-every field, status code and error. Requests are authenticated with a per-client API key minted by the
-operators.
+digest itself, so they need a router on v0.2.0 too.
 
 ### Status — what is and isn't verified
 
@@ -243,8 +242,8 @@ operators.
   harness deploys the examples its manifest names — `OnchainLife` and `GuardedVault` — against a
   running AVS and asserts `stateTransitionCount` advances, which is a real signature verifier
   accepting a real aggregated signature. `SortedOracle` is not in that manifest yet.
-- ⚠️ **No end-to-end run through the hosted service is currently reproducible**, because the
-  credential documented previously is retired and we hold no replacement API key. Earlier rounds
+- ⚠️ **No end-to-end run through a hosted service is possible**: the hosted testnet was shut
+  down on 2026-12-11. Earlier rounds
   *did* land under the old broadcasting model (e.g. `stateTransitionCount` 0 → 1 on GuardedVault),
   but those runs predate both points above and should not be presented as reproducible today.
 
